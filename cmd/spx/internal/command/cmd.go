@@ -18,11 +18,14 @@ package command
 
 import (
 	"embed"
+	"errors"
+	"flag"
 	"fmt"
 	"go/build"
 	"os"
 	"path/filepath"
 
+	"github.com/goplus/spx/v4/cmd/spx/internal/llgobuild"
 	"github.com/goplus/spx/v4/cmd/spx/internal/util"
 )
 
@@ -93,6 +96,14 @@ func (cmd *CmdTool) RunCmd(projectName, fileSuffix, version string, fs embed.FS,
 		return err
 	}
 	return nil
+}
+
+func (*CmdTool) runLLGo() error {
+	err := llgobuild.Main(os.Args[2:])
+	if errors.Is(err, flag.ErrHelp) {
+		return nil
+	}
+	return err
 }
 
 // handleInterpretedRunCommand runs the interpreted-mode command with minimal setup.

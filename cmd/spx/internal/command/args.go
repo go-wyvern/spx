@@ -159,6 +159,10 @@ func (cmd *CmdTool) parseCommandLineArgs(help *bool) error {
 	}
 
 	cmd.Args.CmdName = os.Args[1]
+	if cmd.Args.CmdName == "llgo" {
+		// llgobuild parses its own flags, including -h and -o.
+		return nil
+	}
 	if err := flag.CommandLine.Parse(os.Args[2:]); err != nil {
 		return err
 	}

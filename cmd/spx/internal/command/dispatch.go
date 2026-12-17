@@ -61,6 +61,7 @@ var commandSpecs = []commandSpec{
 	{name: "build", group: "Development & Building", summary: "Build the dynamic library", setup: projectSetup, build: dllBuild},
 	{name: "buildlauncher", group: "Development & Building", summary: "Build a launcher without Godot or an XGo driver", run: (*CmdTool).runBuildLauncher},
 	{name: "buildtinygo", group: "Development & Building", summary: "Build a TinyGo static library for ESP32", setup: projectSetup, build: tinyGoBuild},
+	{name: "llgo", group: "Development & Building", summary: "Build a JIT image or web package with LLGo (see spx llgo -h)", run: (*CmdTool).runLLGo},
 	{name: "run", group: "Development & Building", summary: "Run in interpreted mode", setup: interpretedSetup, run: (*CmdTool).handleInterpretedRunCommand},
 	{name: "runnative", group: "Development & Building", summary: "Run with the native PC runtime", setup: projectSetup, build: dllBuild, runtime: true, run: (*CmdTool).executeRunNative},
 	{name: "editor", group: "Development & Building", summary: "Open the project in editor mode", setup: projectSetup, build: dllBuild, run: (*CmdTool).executeEditor},

@@ -57,6 +57,9 @@ func TestMainCommand(t *testing.T) {
 		code int
 	}{
 		{"help", []string{"help"}, "Available commands:", 0},
+		{"llgo listed", []string{"help"}, "- llgo ", 0},
+		{"llgo help", []string{"llgo", "-spx", "src", "-web", "web", "-llgo", "bin/llgo", "-o", "out", "-h"}, "-llgo", 0},
+		{"llgo conflicting targets", []string{"llgo", "-spx", "src", "-web", "web", "-engine", "gdspxrt", "-o", "out", "game"}, "-engine and -web are mutually exclusive", 1},
 		{"unknown command", []string{"missing-command"}, "unknown command: missing-command", 1},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
