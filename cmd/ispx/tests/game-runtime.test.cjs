@@ -143,6 +143,19 @@ function newRunner(mode) {
     return { runner, context, calls, downloads, progress }
 }
 
+test('forwards saved LLGo images and configuration without requiring source files', () => {
+    const { runner, context } = newRunner('normal')
+    let inputs
+    context.ispx_build = files => { inputs = files }
+    const image = Buffer.from([0, 255, 42, 0])
+    runner.buildGame({
+        'game.llgo': { content: image }, 'assets/sprite.llgo': { content: [] },
+        'assets/index.json': { content: [] }, 'assets/hero.png': { content: [] },
+    })
+    assert.deepEqual(Object.keys(inputs).sort(), ['assets/index.json', 'game.llgo'])
+    assert.deepEqual(Buffer.from(inputs['game.llgo']), image)
+})
+
 test('forwards XGo sources alongside SPX scripts and JSON to the interpreter', () => {
     const { runner, context } = newRunner('normal')
     let inputs

@@ -1,0 +1,26 @@
+{
+  "Replace": {
+    "cmd/ispx/build_llgo.go": "cmd/ispx/_llgo/build_llgo.go",
+    "cmd/ispx/main.go": "",
+    "cmd/ispx/main_js_test.go": "",
+    "cmd/ispx/main_llgo_js.go": "cmd/ispx/_llgo/main_llgo_js.go",
+    "pkg/ispx/bridge_js_test.go": "",
+    "pkg/ispx/context.go": "",
+    "pkg/ispx/directfunc.go": "",
+    "pkg/ispx/directfunc_test.go": "",
+    "pkg/ispx/embedded_pkgs.go": "",
+    "pkg/ispx/embedded_pkgs_native.go": "",
+    "pkg/ispx/icall.go": "",
+    "pkg/ispx/ispx.go": "",
+    "pkg/ispx/ispx_test.go": "",
+    "pkg/ispx/lifecycle_native_test.go": "",
+    "pkg/ispx/llgo_build.go": "pkg/ispx/_llgo/llgo_build.go",
+    "pkg/ispx/llgo_build_test.go": "pkg/ispx/_llgo/llgo_build_test.go",
+    "pkg/ispx/llgo_host.go": "pkg/ispx/_llgo/llgo_host.go",
+    "pkg/ispx/llgo_js.go": "pkg/ispx/_llgo/llgo_js.go",
+    "pkg/ispx/llgo_js_test.go": "pkg/ispx/_llgo/llgo_js_test.go",
+    "pkg/ispx/runtime_panic.go": "",
+    "pkg/ispx/runtime_panic_test.go": "",
+    "pkg/ispx/scratchcompat_test.go": ""
+  }
+}

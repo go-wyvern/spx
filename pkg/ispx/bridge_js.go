@@ -43,7 +43,7 @@ func init() {
 	registerJSFunc("ispx_input_session_status", ispxInputSessionStatus)
 }
 
-// ispxBuild is the JavaScript interface for [Build].
+// ispxBuild prepares a source project or a saved program for the selected runtime.
 func ispxBuild(args []js.Value) any {
 	if len(args) == 0 {
 		return errors.New("missing files argument")
@@ -59,7 +59,7 @@ func ispxBuild(args []js.Value) any {
 		return fmt.Errorf("failed to convert files: %w", err)
 	}
 
-	if err := Build(files); err != nil {
+	if err := prepareProject(files); err != nil {
 		return fmt.Errorf("failed to build: %w", err)
 	}
 	return nil
@@ -76,7 +76,7 @@ func ispxStart(args []js.Value) any {
 		defer preparation.Cancel()
 		defer reportRuntimePanic("interpreter")
 
-		exitCode, err := Run()
+		exitCode, err := runProject()
 		if err != nil {
 			reportRuntimeError(fmt.Errorf("interpreter exited with code %d: %w", exitCode, err))
 		}

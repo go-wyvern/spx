@@ -335,6 +335,27 @@ func (a *targetPropertyActor) Health() float64 {
 	return a.Power
 }
 
+type namedScriptSprite struct {
+	SpriteImpl
+	class string
+}
+
+func (*namedScriptSprite) Main()                  {}
+func (s *namedScriptSprite) SPXClassName() string { return s.class }
+
+func TestScriptSpriteClassNames(t *testing.T) {
+	g := new(Game).initGame([]Sprite{
+		&namedScriptSprite{class: "Calf"},
+		&namedScriptSprite{class: "Bird"},
+		&targetLookupSprite{},
+	})
+	if len(g.spriteTypes) != 3 || g.spriteTypes["Calf"] != reflect.TypeFor[namedScriptSprite]() ||
+		g.spriteTypes["Bird"] != reflect.TypeFor[namedScriptSprite]() ||
+		g.spriteTypes["targetLookupSprite"] != reflect.TypeFor[targetLookupSprite]() {
+		t.Fatalf("sprite classes: %v", g.spriteTypes)
+	}
+}
+
 type targetLookupSprite struct {
 	SpriteImpl
 }

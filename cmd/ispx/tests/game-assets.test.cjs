@@ -70,7 +70,7 @@ test('syncs changed files, removes old files, and skips unchanged files and dire
     runner.updateEngineFiles({ keep, old: file(1, 'old') })
     writes.length = 0
 
-    const next = { keep, added: file(2, 'new'), 'directory/': file(2, '') }
+    const next = { keep, added: file(2, 'new'), 'directory/': file(2, ''), 'game.llgo': file(2, 'ir') }
     runner.updateEngineFiles(next)
     runner.updateEngineFiles(next)
 

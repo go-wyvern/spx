@@ -55,8 +55,10 @@ func (s *LinkSession) Run(ready func()) {
 }
 
 func (s *LinkSession) Unlink() {
-	close(s.exit)
+	// Godot can still dispatch scene events between unlink and the next Link.
+	BindCallbacks(engine.CallbackInfo{})
 	workerHandshakeComplete = false
+	close(s.exit)
 }
 
 func BindCallbacks(info engine.CallbackInfo) {

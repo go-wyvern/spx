@@ -430,6 +430,10 @@ func TestWebSessionStartupAndUnlink(t *testing.T) {
 		default:
 		}
 		finish()
+		gdspxDispatch(js.Value{}, []js.Value{jsEventOnEngineStart})
+		if starts != want {
+			t.Fatal("unlinked session received a stale callback")
+		}
 		if workerHandshakeComplete {
 			t.Fatal("unlink retained worker handshake state")
 		}

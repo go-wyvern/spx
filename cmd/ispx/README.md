@@ -1,5 +1,8 @@
 # Web interpreter development
 
+For the experimental LLGo build and saved `game.llgo` images, see
+[Running SPX with LLGo](LLGO.md). The profiles below continue to use ixgo.
+
 The Web interpreter has two Go modules:
 
 | Module | Purpose |

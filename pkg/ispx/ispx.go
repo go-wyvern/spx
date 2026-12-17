@@ -137,6 +137,9 @@ func Init(ctx *ixgo.Context, options ...InitOption) error {
 	return nil
 }
 
+func prepareProject(files map[string][]byte) error { return Build(files) }
+func runProject() (int, error)                     { return Run() }
+
 // Build builds the spx code from the provided files into the interpreter.
 func Build(files map[string][]byte) error {
 	return BuildFS(memfs.FS(files))

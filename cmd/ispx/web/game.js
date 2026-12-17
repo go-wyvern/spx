@@ -303,7 +303,7 @@ class GameRunner {
         const nextMeta = Object.create(null);
         for (const [path, { lastModified, content }] of Object.entries(files)) {
             // ZIP archives may include directory entries.
-            if (path.endsWith('/')) {
+            if (path.endsWith('/') || path === 'game.llgo') {
                 continue;
             }
             nextMeta[path] = { lastModified };
@@ -335,7 +335,7 @@ class GameRunner {
         /** @type {{ [path: string]: Uint8Array }} */
         const nonAssetFiles = {};
         for (const [path, file] of Object.entries(files)) {
-            if (path.endsWith(".spx") || path.endsWith(".xgo") || path.endsWith('.json')) {
+            if (path === 'game.llgo' || path.endsWith(".spx") || path.endsWith(".xgo") || path.endsWith('.json')) {
                 nonAssetFiles[path] = new Uint8Array(file.content);
             }
         }
