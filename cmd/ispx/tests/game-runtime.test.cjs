@@ -9,6 +9,7 @@ const bindings = readFileSync(path.join(__dirname, '../../../godot_modules/spx/w
 
 function newRunner(mode) {
     const calls = []
+    const images = []
     const downloads = []
     const progress = []
     const threads = {}
@@ -26,6 +27,7 @@ function newRunner(mode) {
     }
     const context = {
         EnginePackMode: mode,
+        Error,
         LOG_LEVEL_VERBOSE: 1,
         isWasmCompressed: true,
         profiler: { profile: (_, fn) => fn(), mark() {}, measure() {} },
@@ -87,6 +89,25 @@ function newRunner(mode) {
             }
         },
         Go: class {
+            static async runIR(bytes) {
+                checkBindings()
+                calls.push('image.load')
+                let finish
+                const image = { bytes, done: new Promise(resolve => { finish = resolve }) }
+                images.push(image)
+                context.ispx_build = files => {
+                    image.files = files
+                    calls.push('project.build')
+                }
+                context.ispx_start = start
+                context.ispx_stop = () => { runner.onRuntimeReset(0) }
+                context.ispx_dispose = () => {
+                    calls.push('image.dispose')
+                    finish(0)
+                }
+                return image
+            }
+
             constructor() {
                 checkBindings()
                 this.importObject = goImports
@@ -124,6 +145,7 @@ function newRunner(mode) {
         ToJsObj: (_, result) => result,
         FreeGdObj() {},
     }
+    const start = context.ispx_start
     context.window = context
     context.self = context
     vm.createContext(context)
@@ -140,32 +162,117 @@ function newRunner(mode) {
         },
     })
     runner.nonAssetFiles = {}
-    return { runner, context, calls, downloads, progress }
+    return { runner, context, calls, downloads, progress, images }
 }
 
-test('forwards saved LLGo images and configuration without requiring source files', () => {
-    const { runner, context } = newRunner('normal')
-    let inputs
-    context.ispx_build = files => { inputs = files }
-    const image = Buffer.from([0, 255, 42, 0])
-    runner.buildGame({
-        'game.llgo': { content: image }, 'assets/sprite.llgo': { content: [] },
-        'assets/index.json': { content: [] }, 'assets/hero.png': { content: [] },
+const project = { 'game.llgo': { content: Uint8Array.of(1, 2, 3).buffer } }
+
+test('loads the visible image bytes once and forwards only JSON to SPX', async () => {
+    const { runner, images } = newRunner('normal')
+    const bytes = Buffer.from([4, 0, 255, 42, 0, 5]).subarray(1, 5)
+    await runner.InitEngine()
+    await runner.InitGame({
+        'game.llgo': { content: bytes }, 'assets/sprite.llgo': { content: [] },
+        'helper.xgo': { content: [] }, 'main.spx': { content: [] },
+        'assets/index.json': { content: [1] }, 'assets/hero.png': { content: [] },
     })
-    assert.deepEqual(Object.keys(inputs).sort(), ['assets/index.json', 'game.llgo'])
-    assert.deepEqual(Buffer.from(inputs['game.llgo']), image)
+    assert.equal(images.length, 1)
+    assert.deepEqual(Buffer.from(images[0].bytes), bytes)
+    assert.deepEqual(Object.keys(images[0].files), ['assets/index.json'])
+    assert.deepEqual(Array.from(images[0].files['assets/index.json']), [1])
 })
 
-test('omits source files when preparing LLGo images', () => {
-    const { runner, context } = newRunner('normal')
-    let inputs
-    context.ispx_build = files => { inputs = files }
-    const source = { content: Buffer.from('func answer() int { return 42 }') }
-    runner.buildGame({
-        'game.llgo': { content: [1] }, 'helper.xgo': source, 'main.spx': { content: [] },
-        'assets/index.json': { content: [] }, 'assets/hero.png': { content: [] },
+test('normal mode supports stop and restart, then waits for disposal before replacing an image', async () => {
+    const { runner, images, context } = newRunner('normal')
+    await runner.InitEngine()
+    await runner.InitGame(project)
+    await runner.StartGame()
+    await assert.rejects(runner.InitGame(project), /Stop the current game/)
+    await runner.StopGame()
+    await runner.StartGame()
+    assert.equal(images.length, 1)
+    await runner.StopGame()
+    let release
+    const dispose = context.ispx_dispose
+    context.ispx_dispose = () => { release = dispose }
+    context.gdspx_on_contact_events = () => {}
+    const next = runner.InitGame(project)
+    await new Promise(setImmediate)
+    assert.equal(images.length, 1)
+    assert.equal(context.ispx_build, undefined)
+    assert.equal(context.gdspx_on_contact_events, undefined)
+    assert.equal(context.FFI, null)
+    release()
+    await next
+    await runner.StartGame()
+    assert.equal(images.length, 2)
+})
+
+test('failed and legacy images cannot reuse callbacks from the previous project', async () => {
+    const { runner, context, calls } = newRunner('normal')
+    await runner.InitEngine()
+    await assert.rejects(runner.InitGame({}), /Missing game.llgo/)
+    await runner.InitGame(project)
+    const runIR = context.Go.runIR
+    context.Go.runIR = async () => ({ done: Promise.resolve(1) })
+    await assert.rejects(runner.InitGame(project), /recompile/)
+    assert.equal(context.ispx_start, undefined)
+    assert.equal(runner.image, null)
+    const badImage = new Error('bad checksum')
+    context.Go.runIR = async () => {
+        context.ispx_build = () => {}
+        throw badImage
+    }
+    await assert.rejects(runner.InitGame(project), error => {
+        assert.equal(error.cause, badImage)
+        assert.match(error.message, /bad checksum.*recompile/)
+        return true
     })
-    assert.deepEqual(Object.keys(inputs).sort(), ['assets/index.json', 'game.llgo'])
+    assert.equal(context.ispx_build, undefined)
+    context.Go.runIR = async bytes => {
+        const image = await runIR(bytes)
+        context.ispx_build = () => new Error('bad config')
+        return image
+    }
+    await assert.rejects(runner.InitGame(project), /bad config/)
+    assert.equal(context.ispx_start, undefined)
+    assert.equal(calls.filter(call => call === 'image.dispose').length, 2)
+    context.Go.runIR = runIR
+    await runner.InitGame(project)
+    await runner.StartGame()
+})
+
+test('a failed image release prevents loading new assets and can be retried', async () => {
+    const { runner, images, context } = newRunner('normal')
+    await runner.InitEngine()
+    await runner.InitGame(project)
+    const dispose = context.ispx_dispose
+    const busy = new Error('busy')
+    context.ispx_dispose = () => busy
+    let changed = false
+    runner.engine.updateAssetsData = () => { changed = true }
+    await assert.rejects(runner.InitGame(project), error => error === busy)
+    assert.equal(changed, false)
+    assert.equal(runner.image, images[0])
+    context.ispx_dispose = dispose
+    await runner.InitGame(project)
+    assert.equal(changed, true)
+    assert.equal(runner.image, images[1])
+})
+
+test('releases the image when startup or input preparation fails', async () => {
+    const { runner, context, calls } = newRunner('normal')
+    await runner.InitEngine()
+    await runner.InitGame(project)
+    context.ispx_start = () => new Error('start failed')
+    await assert.rejects(runner.StartGame(), /start failed/)
+    assert.equal(runner.image, null)
+    assert.equal(context.ispx_start, undefined)
+    await runner.InitGame(project)
+    runner.waitInputSessionStarted = async () => { throw new Error('input failed') }
+    await assert.rejects(runner.StartGame(), /input failed/)
+    assert.equal(runner.image, null)
+    assert.equal(calls.filter(call => call === 'image.dispose').length, 2)
 })
 
 for (const mode of ['normal', 'miniprogram', 'worker', 'minigame']) {
@@ -173,23 +280,24 @@ for (const mode of ['normal', 'miniprogram', 'worker', 'minigame']) {
         const { runner, context, calls, downloads, progress } = newRunner(mode)
         await runner.InitEngine()
         const prepare = mode === 'minigame' ? ['sdk']
-            : mode === 'worker' ? [] : ['logic.load', 'logic.run']
+            : mode === 'miniprogram' ? ['logic.load', 'logic.run'] : []
         const initialize = mode === 'minigame' ? ['logic.load', 'logic.run']
             : mode === 'worker' ? ['callbacks'] : []
         assert.deepEqual(calls, [
             'engine.create', ...prepare, 'engine.init', 'engine.unpack', ...initialize, 'engine.start',
         ])
         const wasm = mode === 'minigame' ? [] : ['/engine.wasm.br']
-        if (mode === 'normal' || mode === 'miniprogram') wasm.push('/ispx.wasm.br')
+        if (mode === 'miniprogram') wasm.push('/ispx.wasm.br')
         assert.deepEqual(downloads, [...wasm, '/engine.zip'])
         assert.deepEqual(progress, [0.5, 0.5, 0.6, 0.7, 0.8, 1])
 
         calls.length = 0
-        await runner.InitGame({})
+        await runner.InitGame(mode === 'normal' ? project : {})
         await runner.StartGame()
         const startup = mode === 'worker' ? ['threads', 'bindThreads', 'project.update']
             : ['project.start']
-        assert.deepEqual(calls, [...(mode === 'worker' ? [] : ['project.build']), 'restart', ...startup, 'focus'])
+        const build = mode === 'worker' ? [] : mode === 'normal' ? ['image.load', 'project.build'] : ['project.build']
+        assert.deepEqual(calls, [...build, 'restart', ...startup, 'focus'])
         if (mode !== 'worker') {
             const createAudio = context.gdspx_audio_create_audio
             assert.deepEqual({ ...createAudio() }, { low: 0, high: 0 })
@@ -197,7 +305,7 @@ for (const mode of ['normal', 'miniprogram', 'worker', 'minigame']) {
     })
 }
 
-for (const mode of ['normal', 'minigame']) {
+for (const mode of ['miniprogram', 'minigame']) {
     test(`${mode} retries a failed Go launch before building the project`, async () => {
         const { runner, context, calls } = newRunner(mode)
         const run = context.Go.prototype.run
@@ -219,7 +327,7 @@ for (const mode of ['normal', 'minigame']) {
 
 for (const step of ['init', 'unpackEngineData', 'start']) {
     test(`retries after engine.${step} fails without starting another Go runtime`, async () => {
-        const { runner, context, calls } = newRunner('normal')
+        const { runner, context, calls } = newRunner('miniprogram')
         const expected = new Error(step)
         const original = context.Engine.prototype[step]
         context.Engine.prototype[step] = function (...args) {
@@ -243,7 +351,7 @@ for (const step of ['init', 'unpackEngineData', 'start']) {
 }
 
 test('failed and exited engines cannot retire their successor', async () => {
-    const { runner, context, calls } = newRunner('normal')
+    const { runner, context, calls } = newRunner('miniprogram')
     const Base = context.Engine
     const engines = []
     context.Engine = class extends Base {

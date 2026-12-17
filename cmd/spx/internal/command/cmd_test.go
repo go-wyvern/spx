@@ -205,7 +205,6 @@ func TestGoBuildCommandBoundaries(t *testing.T) {
 		run          func(*CmdTool) error
 		mobileExport bool
 	}{
-		{"wasm", "go", (*CmdTool).BuildWasm, false},
 		{"tinygo", "tinygo", (*CmdTool).BuildTinyGoLib, false},
 		{"shared", "go", (*CmdTool).BuildDll, false},
 		{"apk", "go", (*CmdTool).ExportApk, true},
@@ -351,7 +350,7 @@ fi
 					if failure != "" && tool+":"+strings.SplitN(args, " ", 2)[0] == failure && i != len(calls)-1 {
 						t.Fatalf("commands continued after %s failed: %v", failure, calls[i+1:])
 					}
-					if (tool == "xgo" || strings.HasPrefix(args, "build ") && build.name != "wasm") && !strings.Contains(args, "-tags="+tags) {
+					if (tool == "xgo" || strings.HasPrefix(args, "build ")) && !strings.Contains(args, "-tags="+tags) {
 						t.Fatalf("build omitted tags: %q", call)
 					}
 					if i == 0 && tool != "xgo" {
@@ -365,10 +364,6 @@ fi
 							t.Fatalf("build tool = %q, want %q", tool, build.tool)
 						}
 						switch build.name {
-						case "wasm":
-							if fields[3] != "js" || fields[4] != "wasm" {
-								t.Fatalf("web build environment = %v", fields[3:])
-							}
 						case "tinygo":
 							if fields[6] != "gotypesalias=0" {
 								t.Fatalf("TinyGo GODEBUG = %q", fields[6])
@@ -470,7 +465,8 @@ func TestRunCmdBuildsOnceBeforeImportAndAction(t *testing.T) {
 		testCase{name: "template import failure", command: "exporttemplateweb", failure: "import", want: "import", errorContext: "godot import failed"},
 		testCase{name: "runtime skips import", command: "runnative", want: built + " run"},
 		testCase{name: "custom build tags retain import and DLL", command: "build", tags: "custom_tag", want: built + " import"},
-		testCase{name: "wasm skips import", command: "buildweb", want: "tidy generate tidy wasm"},
+		testCase{name: "buildweb skips import", command: "buildweb", want: "image"},
+		testCase{name: "buildweb compile failure", command: "buildweb", failure: "image", want: "image", errorContext: "compile game.llgo"},
 		testCase{name: "tinygo skips import", command: "buildtinygo", want: "tidy generate tidy tinygo"},
 		testCase{name: "init skips import", command: "init"},
 		testCase{name: "clear skips import", command: "clear"},
@@ -506,6 +502,7 @@ case "$tool:$1" in
     gdspxtest:--version) exit 0 ;;
     xgo:go) action=generate ;;
     go:mod) action=tidy ;;
+    ispx-build:-o) action=image ;;
     go:build) action=wasm; for arg in "$@"; do if [ "$arg" = -buildmode=c-shared ]; then action=dll; fi; done ;;
     tinygo:build) action=tinygo ;;
     gdspx*) action=run; for arg in "$@"; do if [ "$arg" = --import ]; then action=import; fi; done ;;
@@ -517,6 +514,7 @@ while IFS= read -r previous; do
     if [ "$previous" = "$action" ]; then count=$((count + 1)); fi
 done < "$SPX_TEST_ORDER_LOG"
 if [ "$SPX_TEST_ORDER_FAIL" = "$action" ] || [ "$SPX_TEST_ORDER_FAIL" = "$action:$count" ]; then exit 23; fi
+if [ "$action" = image ]; then printf image > "$2"; fi
 if [ "$action" = generate ]; then printf 'package main\n' > xgo_autogen.go; fi
 if [ "$action" = dll ]; then
     while [ "$#" -gt 0 ]; do
@@ -525,7 +523,7 @@ if [ "$action" = dll ]; then
     done
 fi
 `
-			for _, tool := range []string{"go", "xgo", "tinygo", "gdspxtest", "gdspxrttest"} {
+			for _, tool := range []string{"go", "xgo", "tinygo", "gdspxtest", "gdspxrttest", "ispx-build"} {
 				if err := os.WriteFile(filepath.Join(binDir, tool), []byte(script), 0o755); err != nil {
 					t.Fatal(err)
 				}
@@ -545,6 +543,9 @@ fi
 			if tt.errorContext == "" {
 				if err != nil {
 					t.Fatal(err)
+				}
+				if tt.command == "buildweb" && readTestFile(t, filepath.Join(project, "project", ".builds", "web", "game.llgo")) != "image" {
+					t.Fatal("missing linked image")
 				}
 			} else if err == nil || !strings.Contains(err.Error(), tt.errorContext) {
 				t.Fatalf("RunCmd error = %v, want %q", err, tt.errorContext)
@@ -965,10 +966,10 @@ func TestBuildRejectsBlockedProjectFiles(t *testing.T) {
 				}
 			}
 			var err error
-			if scenario == "TinyGo output" {
-				err = cmd.BuildTinyGoLib()
-			} else {
+			if scenario == "wasm output" {
 				err = cmd.BuildWasm()
+			} else {
+				err = cmd.BuildTinyGoLib()
 			}
 			if err == nil || !strings.Contains(err.Error(), want) {
 				t.Fatalf("build error = %v, want %q", err, want)

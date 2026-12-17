@@ -7,15 +7,7 @@ import (
 	"os"
 	"strings"
 	"testing"
-
-	"github.com/xgo-dev/llgo/interp"
 )
-
-func TestLLGoBindings(t *testing.T) {
-	if err := new(scriptGame).link(interp.NewContext(), nil); err != nil {
-		t.Fatal(err)
-	}
-}
 
 func TestLLGoInvalidScript(t *testing.T) {
 	ir, err := Build(map[string][]byte{"main.spx": []byte("onStart => {")})

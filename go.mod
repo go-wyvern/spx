@@ -37,6 +37,6 @@ require (
 replace golang.org/x/tools => github.com/xgo-dev/tools v0.51.1
 
 // Use the jit fork for interp and its matching runtime until they land upstream.
-replace github.com/xgo-dev/llgo v1.0.11-0.20261215082912-69f9169c445f => github.com/go-wyvern/llgo v0.0.0-20261217144606-07c16eb1405c
+replace github.com/xgo-dev/llgo v1.0.11-0.20261215082912-69f9169c445f => github.com/go-wyvern/llgo v0.0.0-20261217151822-f75ee0f70062
 
-replace github.com/xgo-dev/llgo/runtime v0.0.0-20261215082912-69f9169c445f => github.com/go-wyvern/llgo/runtime v0.0.0-20261217144606-07c16eb1405c
+replace github.com/xgo-dev/llgo/runtime v0.0.0-20261215082912-69f9169c445f => github.com/go-wyvern/llgo/runtime v0.0.0-20261217151822-f75ee0f70062

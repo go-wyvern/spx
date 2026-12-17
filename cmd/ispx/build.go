@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 
 	"github.com/goplus/spx/v4/pkg/ispx"
 )
@@ -15,7 +16,7 @@ func main() {
 	output := flag.String("o", "game.llgo", "LLGo image output path")
 	flag.Parse()
 	if flag.NArg() != 1 {
-		fmt.Fprintln(os.Stderr, "usage: ispx [-o game.llgo] project-directory")
+		fmt.Fprintf(os.Stderr, "usage: %s [-o game.llgo] project-directory\n", filepath.Base(os.Args[0]))
 		os.Exit(2)
 	}
 	if err := compileProject(flag.Arg(0), *output); err != nil {
@@ -41,9 +42,41 @@ func compileProject(dir, output string) error {
 		}
 		files[name] = data
 	}
+	// Projects unpacked from an archive often only have scripts and assets.
+	// Keep an existing build module, or use the checkout that built the CLI.
+	wd, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	if !hasModule(wd) {
+		_, file, _, ok := runtime.Caller(0)
+		if !ok || !filepath.IsAbs(file) || !hasModule(filepath.Dir(file)) {
+			return fmt.Errorf("run ispx-build from the SPX checkout or a module that depends on SPX")
+		}
+		if err := os.Chdir(filepath.Dir(file)); err != nil {
+			return err
+		}
+		defer os.Chdir(wd)
+	}
 	ir, err := ispx.Build(files)
 	if err != nil {
 		return err
 	}
+	if !filepath.IsAbs(output) {
+		output = filepath.Join(wd, output)
+	}
 	return os.WriteFile(output, ir, 0644)
+}
+
+func hasModule(dir string) bool {
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
+			return true
+		}
+		parent := filepath.Dir(dir)
+		if dir == parent {
+			return false
+		}
+		dir = parent
+	}
 }

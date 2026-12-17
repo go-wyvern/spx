@@ -189,7 +189,7 @@ func TestExportedStartRejectsInvalidInputSession(t *testing.T) {
 }
 
 func TestStartFailureCancelsPreparedInputSession(t *testing.T) {
-	for _, state := range []string{"missing LLGo image", "already running"} {
+	for _, state := range []string{"missing linked entry", "already running"} {
 		t.Run(state, func(t *testing.T) {
 			isolateBrowser(t)
 			reported := make(chan string, 1)
@@ -202,7 +202,7 @@ func TestStartFailureCancelsPreparedInputSession(t *testing.T) {
 			var firstRun chan struct{}
 			if state == "already running" {
 				firstRun = make(chan struct{})
-				browser.ir = []byte("busy")
+				browser.prepared = true
 				browser.done = firstRun
 			}
 			if result := start.Invoke(map[string]any{"mode": "record"}); !result.IsNull() {
@@ -294,7 +294,7 @@ func TestJSFilesConversionPreservesBinaryData(t *testing.T) {
 	}
 }
 
-func TestExportedBuildPreparesSavedImage(t *testing.T) {
+func TestExportedBuildPreparesConfiguration(t *testing.T) {
 	isolateBrowser(t)
 	build := js.Global().Get("ispx_build")
 	for _, test := range []struct {
@@ -313,18 +313,13 @@ func TestExportedBuildPreparesSavedImage(t *testing.T) {
 			}
 		})
 	}
-	if message := assertJSError(t, build.Invoke(map[string]any{"main.spx": copyBytesToJS([]byte("onStart => {}"))})); !strings.Contains(message, "requires game.llgo") {
-		t.Fatalf("source-only project: %s", message)
+	for _, name := range []string{"ispx_build", "ispx_start", "ispx_stop", "ispx_dispose", "ispx_input_session_status", "ispx_input_recording_finish"} {
+		if js.Global().Get(name).Type() != js.TypeFunction {
+			t.Errorf("missing JavaScript function %s", name)
+		}
 	}
-	for _, image := range []string{"first", "replacement"} {
-		input := copyBytesToJS([]byte(image))
-		if result := build.Invoke(map[string]any{"game.llgo": input}); !result.IsNull() {
-			t.Fatalf("ispx_build = %v", result)
-		}
-		input.SetIndex(0, 0)
-		if got := string(browser.ir); got != image {
-			t.Fatalf("saved image = %q, want %q", got, image)
-		}
+	if result := build.Invoke(map[string]any{"assets/index.json": copyBytesToJS([]byte("{}"))}); !result.IsNull() || !browser.prepared {
+		t.Fatalf("ispx_build = %v, prepared = %v", result, browser.prepared)
 	}
 }
 
@@ -382,13 +377,13 @@ func isolateBrowser(t *testing.T) {
 	t.Cleanup(func() {
 		browser.Lock()
 		defer browser.Unlock()
-		browser.ir, browser.done = nil, nil
+		browser.prepared, browser.done, browser.entry, browser.dispose = false, nil, nil, nil
 	})
 }
 
 func TestExportedStartReportsInterpreterFailure(t *testing.T) {
 	isolateBrowser(t)
-	browser.ir = []byte("corrupt image")
+	// No configuration or linked entry has been provided.
 	messages := make(chan string, 1)
 	reset := make(chan struct{}, 1)
 	setJSFunction(t, "gdspx_ext_on_runtime_panic", func(_ js.Value, args []js.Value) any {

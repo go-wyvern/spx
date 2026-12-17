@@ -72,22 +72,24 @@ func TestRunWebCommandOrderAndErrors(t *testing.T) {
 
 func TestHasInstalledWebRuntimeAssetsIsModeSpecific(t *testing.T) {
 	goBinPath := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(goBinPath, "ispx"), 0755); err != nil {
-		t.Fatalf("mkdir ispx: %v", err)
+	cmd := CmdTool{TargetDir: t.TempDir(), GoBinPath: goBinPath, Version: "2.0.0"}
+	writeCommandTestFile(t, filepath.Join(goBinPath, "ispx", "go.wasm.exec.js"), "loader")
+	for _, mode := range []string{webNormalMode, webWorkerMode} {
+		writeCommandTestFile(t, filepath.Join(goBinPath, "gdspxrt2.0.0_web"+mode, "engine.html"), "runtime")
 	}
-	if err := os.WriteFile(filepath.Join(goBinPath, "ispx.wasm"), []byte("wasm"), 0644); err != nil {
-		t.Fatalf("write ispx.wasm: %v", err)
+	if cmd.hasInstalledWebRuntimeAssets(webNormalMode) {
+		t.Fatal("source project needs the web compiler")
 	}
-	if err := os.MkdirAll(filepath.Join(goBinPath, "gdspxrt2.0.0_webnormal"), 0755); err != nil {
-		t.Fatalf("mkdir webnormal template dir: %v", err)
-	}
-
-	cmd := CmdTool{GoBinPath: goBinPath, Version: "2.0.0"}
+	writeCommandTestFile(t, filepath.Join(cmd.TargetDir, "game.llgo"), "prebuilt")
 	if !cmd.hasInstalledWebRuntimeAssets(webNormalMode) {
-		t.Fatal("hasInstalledWebRuntimeAssets(normal) = false, want true")
+		t.Fatal("a prebuilt project only needs the LLGo loader and engine")
 	}
 	if cmd.hasInstalledWebRuntimeAssets(webWorkerMode) {
-		t.Fatal("hasInstalledWebRuntimeAssets(worker) = true, want false")
+		t.Fatal("worker mode still needs ispx.wasm")
+	}
+	writeCommandTestFile(t, filepath.Join(goBinPath, "ispx.wasm"), "worker")
+	if !cmd.hasInstalledWebRuntimeAssets(webWorkerMode) {
+		t.Fatal("worker runtime unavailable")
 	}
 }
 
@@ -123,7 +125,7 @@ func TestWebCommandSetup(t *testing.T) {
 		setup         commandSetup
 		build         commandBuild
 	}{
-		{name: "buildweb", cmdName: "buildweb", setup: projectSetup, build: wasmBuild},
+		{name: "buildweb", cmdName: "buildweb", setup: webExportSetup, build: wasmBuild},
 		{name: "exportweb", cmdName: "exportweb", setup: webExportSetup},
 		{name: "runweb", cmdName: "runweb", setup: webExportSetup},
 		{name: "runwebworker", cmdName: "runwebworker", setup: webExportSetup},
@@ -687,7 +689,7 @@ func TestInstallRepoWebRuntimeUsesOnlyMissingAssets(t *testing.T) {
 				}
 			}
 			if scenario == "installed" {
-				for _, name := range []string{"ispx", "ispx.wasm", "gdspxrttest_webnormal"} {
+				for _, name := range []string{"ispx/go.wasm.exec.js", filepath.Base(cmd.webCompilerPath()), "gdspxrttest_webnormal"} {
 					writeCommandTestFile(t, filepath.Join(bin, name), "installed")
 				}
 			}

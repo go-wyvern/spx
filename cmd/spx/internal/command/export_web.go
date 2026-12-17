@@ -144,12 +144,27 @@ func (cmd *CmdTool) buildWebBundle(mode string) error {
 		return err
 	}
 
-	// The loader is generated alongside ispx.wasm by LLGo and installed with
-	// the interpreter web files. A stock Go loader cannot start this host.
+	// The LLGo loader starts the linked game image in normal web mode.
 	if !util.IsFileExist(filepath.Join(ispxWebDir, "go.wasm.exec.js")) {
 		return fmt.Errorf("missing LLGo loader in %s", ispxWebDir)
 	}
-	if err := pack.PackProject(cmd.TargetDir, filepath.Join(cmd.WebDir, "game.zip")); err != nil {
+	archive := filepath.Join(cmd.WebDir, "game.zip")
+	if mode == webNormalMode {
+		err := pack.PackWebProject(cmd.TargetDir, archive, func() (string, error) {
+			// Keep generated images in the private staging area, outside the
+			// published directory. The project remains a source project.
+			image := filepath.Join(filepath.Dir(cmd.WebDir), "game.llgo")
+			return image, cmd.buildWebImage(image)
+		})
+		if err != nil {
+			return err
+		}
+		if err := cmd.copyWebOverlay(mode, cmd.WebDir); err != nil {
+			return err
+		}
+		return cmd.writeWebLogicAssets(mode)
+	}
+	if err := pack.PackProject(cmd.TargetDir, archive); err != nil {
 		return err
 	}
 	if err := cmd.writeWebLogicAssets(mode); err != nil {
@@ -188,6 +203,15 @@ func renameWebEntryPage(dir string) error {
 
 func (cmd *CmdTool) writeWebLogicAssets(mode string) error {
 	wasmDstPath := filepath.Join(cmd.WebDir, "ispx.wasm")
+	if mode == webNormalMode {
+		// Older runtime templates may still carry a separate interpreter.
+		for _, path := range []string{wasmDstPath, wasmDstPath + ".br"} {
+			if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return fmt.Errorf("failed to remove stale interpreter at %s: %w", path, err)
+			}
+		}
+		return nil
+	}
 	wasmPath := filepath.Join(cmd.GoBinPath, "ispx.wasm")
 	wasmBrPath := wasmPath + ".br"
 	if err := fileutil.CopyFile(wasmPath, wasmDstPath); err != nil {

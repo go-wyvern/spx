@@ -335,27 +335,6 @@ func (a *targetPropertyActor) Health() float64 {
 	return a.Power
 }
 
-type namedScriptSprite struct {
-	SpriteImpl
-	class string
-}
-
-func (*namedScriptSprite) Main()                  {}
-func (s *namedScriptSprite) SPXClassName() string { return s.class }
-
-func TestScriptSpriteClassNames(t *testing.T) {
-	g := new(Game).initGame([]Sprite{
-		&namedScriptSprite{class: "Calf"},
-		&namedScriptSprite{class: "Bird"},
-		&targetLookupSprite{},
-	})
-	if len(g.spriteTypes) != 3 || g.spriteTypes["Calf"] != reflect.TypeFor[namedScriptSprite]() ||
-		g.spriteTypes["Bird"] != reflect.TypeFor[namedScriptSprite]() ||
-		g.spriteTypes["targetLookupSprite"] != reflect.TypeFor[targetLookupSprite]() {
-		t.Fatalf("sprite classes: %v", g.spriteTypes)
-	}
-}
-
 type targetLookupSprite struct {
 	SpriteImpl
 }
@@ -3679,31 +3658,6 @@ func TestMonitorEvalPreservesFormatting(t *testing.T) {
 		if monitorEvalForTest(root, binding[0], binding[1], ui.MonitorAppearanceDefault) != nil {
 			t.Errorf("unexpected binding for %v", binding)
 		}
-	}
-}
-
-type scriptMonitorFixture struct {
-	calls int
-	value string
-}
-
-func (s *scriptMonitorFixture) SPXMonitorValue(target, name string) string {
-	s.calls++
-	return target + "." + name + "=" + s.value
-}
-
-func TestScriptMonitorReadsCurrentScalarOnRefresh(t *testing.T) {
-	script := scriptMonitorFixture{value: "20"}
-	binding, err := bindMonitor(reflect.ValueOf(&script).Elem(), "Calf", "getVar:score", ui.MonitorAppearanceCompatible)
-	if err != nil || script.calls != 0 || binding.write != nil {
-		t.Fatalf("unexpected binding: err=%v calls=%d", err, script.calls)
-	}
-	if got := binding.read().Text; got != "Calf.score=20" {
-		t.Fatal(got)
-	}
-	script.value = "21"
-	if got := binding.read().Text; got != "Calf.score=21" || script.calls != 2 {
-		t.Fatalf("refresh read %q in %d calls", got, script.calls)
 	}
 }
 

@@ -179,12 +179,7 @@ func (p *Game) initGame(sprites []Sprite) *Game {
 	p.penSyncBuffer = engine.NewPenSyncBuffer(initialPenSyncBufferSize)
 	for _, spr := range sprites {
 		tySpr := reflect.TypeOf(spr).Elem()
-		name := tySpr.Name()
-		// A script runtime can share one host layout across distinct sprite classes.
-		if class, ok := spr.(interface{ SPXClassName() string }); ok {
-			name = class.SPXClassName()
-		}
-		p.spriteTypes[name] = tySpr
+		p.spriteTypes[tySpr.Name()] = tySpr
 	}
 	return p
 }

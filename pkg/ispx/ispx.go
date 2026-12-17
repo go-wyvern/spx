@@ -16,24 +16,17 @@
  * limitations under the License.
  */
 
-// Package ispx compiles SPX scripts on the development machine and runs
-// saved LLGo images in a js/wasm host.
+// Package ispx compiles a game and its SPX runtime into one browser image.
 package ispx
 
 import (
-	_ "embed"
 	"fmt"
-	"strings"
 
-	"github.com/goplus/spx/v4"
 	"github.com/goplus/spx/v4/internal/spxproject"
 	"github.com/goplus/spx/v4/pkg/ispx/internal/memfs"
 	"github.com/goplus/xgo/x/build"
 	"github.com/xgo-dev/llgo/interp"
 )
-
-//go:embed internal/guest/spx.go
-var guest string
 
 func init() {
 	p := spxproject.New()
@@ -48,59 +41,8 @@ func Build(files map[string][]byte) ([]byte, error) {
 		return nil, fmt.Errorf("ispx: build XGo: %w", err)
 	}
 	c := interp.NewContext()
-	if err := registerValues(c); err != nil {
-		return nil, err
-	}
 	c.Target = interp.TargetJSWasm
-	source := []byte(guest + valueSource() + spriteSource() + fmt.Sprintf(`
-const (
-	KeyRight Key = %d
-	KeyLeft Key = %d
-	KeyUp Key = %d
-	KeyDown Key = %d
-	KeySpace Key = %d
-)
-`, spx.KeyRight, spx.KeyLeft, spx.KeyUp, spx.KeyDown, spx.KeySpace))
-	if err := new(scriptGame).link(c, source); err != nil {
-		return nil, err
-	}
+	c.OptimizeWasm = true
+	c.Bootstrap = "github.com/goplus/spx/v4/pkg/ispx"
 	return c.CompileIR("main.go", src)
-}
-
-//go:embed internal/guest/sprite.go
-var spriteGuest string
-
-// Keep guest constants aligned with SPX, including its unexported enum types.
-func spriteSource() string {
-	_, body, _ := strings.Cut(spriteGuest, "package spx")
-	return body + fmt.Sprintf(`
-const (
-    ThisScript StopKind = %d
-    KeyC Key = %d
-    KeyZ Key = %d
-    Next SwitchAction = %d
-    Prev SwitchAction = %d
-    Mouse SpecialObject = %d
-    Edge SpecialObject = %d
-    EdgeLeft SpecialObject = %d
-    EdgeRight SpecialObject = %d
-    EdgeTop SpecialObject = %d
-    EdgeBottom SpecialObject = %d
-    ColorEffect EffectKind = %d
-    FishEyeEffect EffectKind = %d
-    WhirlEffect EffectKind = %d
-    PixelateEffect EffectKind = %d
-    MosaicEffect EffectKind = %d
-    BrightnessEffect EffectKind = %d
-    GhostEffect EffectKind = %d
-    PenHue PenColorParam = %d
-    PenSaturation PenColorParam = %d
-    PenBrightness PenColorParam = %d
-    PenTransparency PenColorParam = %d
-)
-`, spx.ThisScript, spx.KeyC, spx.KeyZ, spx.Next, spx.Prev, spx.Mouse, spx.Edge,
-		spx.EdgeLeft, spx.EdgeRight, spx.EdgeTop, spx.EdgeBottom,
-		spx.ColorEffect, spx.FishEyeEffect, spx.WhirlEffect, spx.PixelateEffect,
-		spx.MosaicEffect, spx.BrightnessEffect, spx.GhostEffect,
-		spx.PenHue, spx.PenSaturation, spx.PenBrightness, spx.PenTransparency)
 }

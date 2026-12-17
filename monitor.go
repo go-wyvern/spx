@@ -352,16 +352,6 @@ func parseMonitorSlider(v coreproject.StageShape) ui.MonitorSlider {
 }
 
 func bindMonitor(g reflect.Value, targetName, val string, appearance ui.MonitorAppearance) (monitorBinding, error) {
-	// Script fields can live in another Wasm instance. Resolve scalar values
-	// on refresh so hidden monitors incur no cross-instance reads.
-	if g.CanAddr() && appearance != ui.MonitorAppearanceSlider && appearance != ui.MonitorAppearanceList {
-		if script, ok := g.Addr().Interface().(interface{ SPXMonitorValue(string, string) string }); ok {
-			name := strings.TrimPrefix(val, getVarPrefix)
-			return monitorBinding{read: func() ui.MonitorValue {
-				return ui.MonitorValue{Text: script.SPXMonitorValue(targetName, name)}
-			}}, nil
-		}
-	}
 	target, from := resolvePropertyTarget(g, targetName)
 	if from < 0 {
 		return monitorBinding{}, syscall.ENOENT

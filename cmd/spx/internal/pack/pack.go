@@ -20,6 +20,7 @@ import (
 	"archive/zip"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -32,10 +33,21 @@ import (
 type archiveEntry struct {
 	relPath string
 	zipName string
+	method  uint16
 	info    os.FileInfo
 }
 
 func PackProject(projectDir, dstZipPath string) error {
+	return packProject(projectDir, dstZipPath, nil)
+}
+
+// PackWebProject packages assets and one linked image. Compile only when the
+// project has no prebuilt game.llgo. The compiler stages its output under projectDir.
+func PackWebProject(projectDir, dstZipPath string, compile func() (string, error)) error {
+	return packProject(projectDir, dstZipPath, compile)
+}
+
+func packProject(projectDir, dstZipPath string, compile func() (string, error)) error {
 	projectRoot, err := openPackRoot(projectDir)
 	if err != nil {
 		return err
@@ -50,6 +62,34 @@ func PackProject(projectDir, dstZipPath string) error {
 	}
 	if err := assets.ValidateLegacy(projectRoot); err != nil {
 		return fmt.Errorf("pack: validate asset indexes: %w", err)
+	}
+
+	if compile != nil {
+		entries = slices.DeleteFunc(entries, func(entry archiveEntry) bool {
+			return entry.zipName != "assets" && !strings.HasPrefix(entry.zipName, "assets/")
+		})
+		image := "game.llgo"
+		info, err := projectRoot.Lstat(image)
+		if os.IsNotExist(err) {
+			output, err := compile()
+			if err != nil {
+				return err
+			}
+			image, err = filepath.Rel(projectDir, output)
+			if err != nil {
+				return err
+			}
+			info, err = projectRoot.Lstat(image)
+			if err != nil {
+				return fmt.Errorf("inspect compiled game.llgo: %w", err)
+			}
+		} else if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() || info.Size() == 0 {
+			return fmt.Errorf("pack: game.llgo must be a nonempty regular file")
+		}
+		entries = append(entries, archiveEntry{relPath: image, zipName: "game.llgo", method: zip.Deflate, info: info})
 	}
 
 	tempName, file, err := createPackOutput(dstZipPath)
@@ -99,6 +139,7 @@ func writeZipEntries(zipWriter *zip.Writer, root *os.Root, entries []archiveEntr
 		header.Modified = time.Unix(0, 0)
 
 		header.Name = entry.zipName
+		header.Method = entry.method
 		if !validZipEntryName(header.Name) {
 			return fmt.Errorf("project entry %s has unsafe zip name %q", relPath, header.Name)
 		}

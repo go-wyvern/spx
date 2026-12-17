@@ -63,7 +63,7 @@ func TestExportWebUsesInstalledRuntimeWithoutProjectBuild(t *testing.T) {
 	for name, data := range preserved {
 		writeCommandTestFile(t, name, data)
 	}
-	writeCommandTestFile(t, "main.spx", "onStart => {}\n")
+	writeCommandTestFile(t, "game.llgo", "linked image")
 	writeCommandTestFile(t, "assets/index.json", "{}\n")
 	writeCommandTestFile(t, "project/.builds/web/old.txt", "stale web file")
 
@@ -74,7 +74,8 @@ func TestExportWebUsesInstalledRuntimeWithoutProjectBuild(t *testing.T) {
 		filepath.Join(runtimeDir, "engine.html"):         "<html>runtime</html>",
 		filepath.Join(binDir, "ispx", "runner.js"):       "interpreter runtime",
 		filepath.Join(binDir, "ispx", "go.wasm.exec.js"): "LLGo loader",
-		filepath.Join(binDir, "ispx.wasm"):               "interpreter wasm",
+		filepath.Join(runtimeDir, "ispx.wasm"):           "old runtime",
+		filepath.Join(runtimeDir, "ispx.wasm.br"):        "old compressed runtime",
 	} {
 		writeCommandTestFile(t, name, data)
 	}
@@ -90,7 +91,6 @@ func TestExportWebUsesInstalledRuntimeWithoutProjectBuild(t *testing.T) {
 	webDir := filepath.Join(projectRoot, "project", ".builds", "web")
 	for name, want := range map[string]string{
 		"index.html":      "<html>runtime</html>",
-		"ispx.wasm":       "interpreter wasm",
 		"base.txt":        "web test base\n",
 		"normal.txt":      "web test normal\n",
 		"runner.js":       "interpreter runtime",
@@ -102,8 +102,10 @@ func TestExportWebUsesInstalledRuntimeWithoutProjectBuild(t *testing.T) {
 			t.Fatalf("exported %s = %q, %v; want %q", name, got, err, want)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(webDir, "old.txt")); !os.IsNotExist(err) {
-		t.Fatalf("stale web output remains: %v", err)
+	for _, name := range []string{"old.txt", "ispx.wasm", "ispx.wasm.br"} {
+		if _, err := os.Stat(filepath.Join(webDir, name)); !os.IsNotExist(err) {
+			t.Fatalf("stale web output %s remains: %v", name, err)
+		}
 	}
 	for name, want := range preserved {
 		if got := readTestFile(t, filepath.Join(projectRoot, name)); got != want {
@@ -138,7 +140,7 @@ func TestExportWebUsesInstalledRuntimeWithoutProjectBuild(t *testing.T) {
 	for _, entry := range archive.File {
 		found[entry.Name] = true
 	}
-	for _, name := range []string{"main.spx", "assets/index.json"} {
+	for _, name := range []string{"game.llgo", "assets/index.json"} {
 		if !found[name] {
 			t.Fatalf("game.zip is missing %s", name)
 		}
@@ -146,6 +148,51 @@ func TestExportWebUsesInstalledRuntimeWithoutProjectBuild(t *testing.T) {
 	for _, name := range []string{"go.sum", ".temp/", ".temp/keep", "xgo_autogen.go", "project/.builds/pc/game.pck"} {
 		if found[name] {
 			t.Fatalf("game.zip contains transient %s", name)
+		}
+	}
+}
+
+func TestExportWebCompilesSourcesInStage(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake compiler uses a POSIX shell")
+	}
+	cmd := newWebExportFixture(t, webNormalMode)
+	image := filepath.Join(cmd.TargetDir, "game.llgo")
+	if err := os.Remove(image); err != nil {
+		t.Fatal(err)
+	}
+	writeCommandTestFile(t, filepath.Join(cmd.TargetDir, "extra.xgo"), "source")
+	writeCommandTestFile(t, cmd.webCompilerPath(), `#!/bin/sh
+set -eu
+test "$1" = -o && test "$3" = "$PWD" || exit 1
+cat "$3/main.spx" > "$2"
+`)
+	if err := os.Chmod(cmd.webCompilerPath(), 0755); err != nil {
+		t.Fatal(err)
+	}
+	for _, source := range []string{"original", "edited"} {
+		writeCommandTestFile(t, filepath.Join(cmd.TargetDir, "main.spx"), source)
+		if err := cmd.ExportWeb(); err != nil {
+			t.Fatal(err)
+		}
+		for _, path := range []string{image, filepath.Join(cmd.WebDir, "game.llgo"), filepath.Join(cmd.WebDir, "ispx.wasm")} {
+			if _, err := os.Stat(path); !os.IsNotExist(err) {
+				t.Fatalf("unexpected output %s: %v", path, err)
+			}
+		}
+		archive, err := zip.OpenReader(filepath.Join(cmd.WebDir, "game.zip"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := fs.ReadFile(archive, "game.llgo")
+		archive.Close()
+		if err != nil || string(data) != source {
+			t.Fatalf("compiled image = %q, %v", data, err)
+		}
+		for _, entry := range archive.File {
+			if entry.Name != "game.llgo" && !strings.HasPrefix(entry.Name, "assets/") {
+				t.Fatalf("unexpected web archive entry %s", entry.Name)
+			}
 		}
 	}
 }
@@ -158,7 +205,7 @@ func TestExportWebAcceptsSymlinkProjectPath(t *testing.T) {
 			cmd := newWebExportFixture(t, webNormalMode)
 			projectRoot := cmd.TargetDir
 			wantFiles := map[string]string{
-				"main.spx":          "onStart => {}\n",
+				"game.llgo":         "linked image",
 				"assets/index.json": `{"backdrops":[{"path":"bg.png"}]}`,
 				"assets/bg.png":     "background image",
 			}
@@ -215,7 +262,7 @@ func TestExportWebAcceptsSymlinkProjectPath(t *testing.T) {
 }
 
 func TestWebLogicAssetsUseInstalledInterpreter(t *testing.T) {
-	for _, mode := range []string{webNormalMode, webWorkerMode, webMinigameMode, webMiniprogramMode} {
+	for _, mode := range []string{webWorkerMode, webMinigameMode, webMiniprogramMode} {
 		for _, sibling := range []string{"absent", "stale", "invalid"} {
 			t.Run(mode+"/"+sibling, func(t *testing.T) {
 				cmd := CmdTool{GoBinPath: t.TempDir(), WebDir: t.TempDir()}
@@ -604,7 +651,21 @@ func TestWebExportModeWorkflows(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer archive.Close()
-			for name, want := range map[string]string{"main.spx": "onStart => {}\n", "assets/index.json": "{}"} {
+			wantFiles := map[string]string{"assets/index.json": "{}"}
+			if tc.mode == webNormalMode {
+				wantFiles["game.llgo"] = "linked image"
+				for _, f := range archive.File {
+					if f.Name == "game.llgo" && f.Method != zip.Deflate {
+						t.Errorf("expected compressed game image, got method %d", f.Method)
+					}
+				}
+				if _, err := fs.Stat(archive, "main.spx"); !os.IsNotExist(err) {
+					t.Fatalf("normal archive contains game source: %v", err)
+				}
+			} else {
+				wantFiles["main.spx"] = "onStart => {}\n"
+			}
+			for name, want := range wantFiles {
 				if data, err := fs.ReadFile(archive, name); err != nil || string(data) != want {
 					t.Fatalf("exported archive entry %s = %q, %v; want %q", name, data, err, want)
 				}
@@ -644,7 +705,11 @@ func TestWebExportRejectsMissingModeOverlay(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer archive.Close()
-			if data, err := fs.ReadFile(archive, "main.spx"); err != nil || string(data) != "onStart => {}\n" {
+			name, want := "main.spx", "onStart => {}\n"
+			if tc.mode == webNormalMode {
+				name, want = "game.llgo", "linked image"
+			}
+			if data, err := fs.ReadFile(archive, name); err != nil || string(data) != want {
 				t.Fatalf("retried project archive = %q, %v", data, err)
 			}
 		})
@@ -682,7 +747,7 @@ func TestWebExportMissingPrerequisites(t *testing.T) {
 			}
 		})
 	}
-	for _, failure := range []string{"protected generated directory", "interpreter", "wasm runtime", "project assets", "interpreter wasm"} {
+	for _, failure := range []string{"protected generated directory", "interpreter", "wasm runtime", "project assets", "web compiler", "empty image"} {
 		t.Run(failure, func(t *testing.T) {
 			cmd := newWebExportFixture(t, webNormalMode)
 			want := ""
@@ -706,11 +771,14 @@ func TestWebExportMissingPrerequisites(t *testing.T) {
 					t.Fatal(err)
 				}
 				want = "contains neither"
-			case "interpreter wasm":
-				if err := os.Remove(filepath.Join(cmd.GoBinPath, "ispx.wasm")); err != nil {
+			case "web compiler":
+				if err := os.Remove(filepath.Join(cmd.TargetDir, "game.llgo")); err != nil {
 					t.Fatal(err)
 				}
-				want = "failed to copy interpreter wasm"
+				want = "compile game.llgo with ispx-build"
+			case "empty image":
+				writeCommandTestFile(t, filepath.Join(cmd.TargetDir, "game.llgo"), "")
+				want = "game.llgo must be a nonempty regular file"
 			}
 			err := cmd.ExportWeb()
 			if err == nil || !strings.Contains(err.Error(), want) {
@@ -1198,6 +1266,9 @@ func newWebExportFixture(t *testing.T, mode string) *CmdTool {
 		TargetDir: root, ProjectDir: filepath.Join(root, "project"),
 		WebDir: filepath.Join(root, "project", ".builds", "web"), GoBinPath: filepath.Join(root, "bin"), Version: "test",
 		ProjectFS: webExportTestFS, PlatformFS: webExportTestFS, Args: ExtraArgs{Build: "fast"},
+	}
+	if mode == webNormalMode {
+		writeCommandTestFile(t, filepath.Join(root, "game.llgo"), "linked image")
 	}
 	templateDir := filepath.Join(cmd.GoBinPath, "gdspxrttest_web"+mode)
 	for name, content := range map[string]string{
