@@ -70,10 +70,7 @@ func Run(ir []byte) (int, error) {
 	g := &scriptGame{cancel: cancel}
 	c := interp.NewContext()
 	c.RunContext = ctx
-	if err := c.RegisterPackage(g.hostPackage()); err != nil {
-		return 2, err
-	}
-	if err := c.RegisterPackage(g.basePackage()); err != nil {
+	if err := g.link(c, nil); err != nil {
 		return 2, err
 	}
 	code, err := c.RunIR(ir)

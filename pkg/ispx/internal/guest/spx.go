@@ -20,10 +20,10 @@ func (*Game) WaitNextFrame() Seconds {
 	return dt
 }
 
-func (*Game) Wait(seconds Seconds)     { Sleep(seconds); lastYield = time.Now() }
-func (*Game) OnStart(f func())         { StageStart(handler(f)) }
-func (*Game) OnKey__0(k Key, f func()) { StageKey(k, handler(f)) }
-func (*Game) OnClick(f func())         { StageClick(handler(f)) }
+func (*Game) Wait(seconds Seconds)     { Wait(seconds); lastYield = time.Now() }
+func (*Game) OnStart(f func())         { OnStart(handler(f)) }
+func (*Game) OnKey__0(k Key, f func()) { OnKey__0(k, handler(f)) }
+func (*Game) OnClick(f func())         { OnClick(handler(f)) }
 func (*Game) ShowVar(name string)      { ShowVar(name) }
 func (*Game) HideVar(name string)      { HideVar(name) }
 
@@ -71,7 +71,7 @@ func (s *SpriteImpl) WaitNextFrame() Seconds {
 }
 
 func (s *SpriteImpl) Wait(seconds Seconds) {
-	Sleep(seconds)
+	Wait(seconds)
 	lastYield = time.Now()
 	s.checkAlive()
 }

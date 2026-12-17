@@ -12,7 +12,7 @@ import (
 )
 
 func TestLLGoBindings(t *testing.T) {
-	if err := interp.NewContext().RegisterPackage(new(scriptGame).hostPackage()); err != nil {
+	if err := new(scriptGame).link(interp.NewContext(), nil); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -8,7 +8,7 @@ live in [pkg/ispx](../../pkg/ispx).
   `interp.CompileIR` with `TargetJSWasm`. Save the returned bytes as `game.llgo`.
 * In the browser, `ispx_build` receives that file and the project JSON.
   `ispx_start` calls [ispx.Run(ir)](../../pkg/ispx/ispx_js.go), which
-  registers the SPX host package and calls `interp.RunIR`. Godot loads
+  links the SPX host package and calls `interp.RunIR`. Godot loads
   binary assets separately. Stopping the game cancels the guest and
   releases the engine session.
 
@@ -20,9 +20,10 @@ that permits the factory to run. The checksum detects corruption.
 
 Use Go 1.27 with cgo, a working LLGo js/wasm toolchain (LLVM, Emscripten and
 LLGo's Binaryen), and [go-wyvern/llgo](https://github.com/go-wyvern/llgo)
-at [`b48eb7f3`](https://github.com/go-wyvern/llgo/commit/b48eb7f379cba77d628d47d9e5c825c60ac2f1fd)
-or a later `jit` revision containing [PR 10](https://github.com/go-wyvern/llgo/pull/10).
-The asynchronous loader is needed for large Wasm images in Chrome.
+at [`07c16eb1`](https://github.com/go-wyvern/llgo/commit/07c16eb1405c251550f66d46b30efdd0cafcdc7a)
+or a revision containing [PR 10](https://github.com/go-wyvern/llgo/pull/10)
+and [PR 11](https://github.com/go-wyvern/llgo/pull/11). The asynchronous
+loader is needed for large Wasm images in Chrome.
 Use a normal Web export of
 this SPX revision as the base for the site. Its engine and scene pack must
 match the SPX checkout, including the `SpxSayBubble` root in `UiSay.tscn`.
@@ -74,26 +75,38 @@ same image. No source files are needed in the archive.
 For the [clone and event example](../../pkg/ispx/testdata/llgo-events),
 repeat the packaging steps with `project=pkg/ispx/testdata/llgo-events` and
 the same calf assets. The stage broadcasts a message and waits for the
-receiver to finish a frame wait. The calf creates a clone and checks that
+receiver to finish a frame wait. The calf sets and reads its volume,
+waits for a timed speech bubble, then creates a clone and checks that
 scalar fields and lists are independent. The clone checks overlap by name
 and instance, moves away, then checks separation. Press Space to delete the
 clone. Only the parent should remain. A failed check raises a script error.
 
-The [host package](../../pkg/ispx/host.go) uses the same signatures
-for building and running games. It still accepts images from the original
-single-sprite example. The [event bindings](../../pkg/ispx/events.go)
-support startup, keyboard, mouse clicks, cloning, touch events and broadcasts.
-`BroadcastAndWait` waits for guest listeners even when they suspend.
-The [sprite bindings](../../pkg/ispx/sprite.go) include movement,
-size, costumes, graphic effects, pen drawing, input, timers and collision
-queries for sprites, classes, the mouse, edges and colors.
+### How a script reaches the host
 
-[Guest code](../../pkg/ispx/internal/guest/spx.go) binds XGo receivers to
-engine instances. Register handlers during bootstrap and put suspending
-calls inside handlers. The compiler redirects the generated SPX imports to
-the guest facade so the shared Scratch list and operator implementations
-can run locally in the game. Random draws use the guest's random stream.
-SPX replay seeds do not control that stream.
+The [host package](../../pkg/ispx/host.go) calls `Context.LinkPackage`
+with the stage and the sprite type at build time and at run time. A script
+imports `github.com/goplus/spx/v4` in the usual way. LLGo redirects that
+exact import to the generated package, keeping the shared Scratch list
+and operator code in the original module available to the guest.
+
+LLGo discovers supported exported methods, including promoted methods.
+For example, the calf calls `setVolume 50` and reads `volume` directly.
+These reach `SpriteImpl.SetVolume` and `SpriteImpl.Volume` without entries
+in a method table. Compatible `OnX` methods become persistent asynchronous
+subscriptions. Methods that wait on the engine need scheduling through
+`interp.Await`. Review new blocking methods in the stage or sprite API
+before exposing them to scripts.
+
+SPX still owns [engine scheduling and message completion](../../pkg/ispx/events.go),
+[color and object conversions](../../pkg/ispx/sprite.go), and
+[guest instance and subscription lifetimes](../../pkg/ispx/internal/guest/spx.go).
+Register handlers during bootstrap and put suspending calls inside handlers.
+`BroadcastAndWait` waits for guest listeners even when they suspend.
+The host also accepts older images using the original SPX package path
+or stage event names.
+
+Random draws use the guest's random stream. SPX replay seeds do not
+control that stream.
 
 This experimental profile supports a subset of SPX. Scalar read-only
 monitors are supported. List monitors, writable sliders, arbitrary Go

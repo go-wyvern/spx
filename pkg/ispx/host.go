@@ -4,78 +4,116 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"strings"
 
 	"github.com/goplus/spx/v4"
 	"github.com/goplus/spx/v4/internal/engine"
 	"github.com/xgo-dev/llgo/interp"
 )
 
-// Register the guest facade under a sibling of SPX's real packages. Registering
-// the root module would hide its shared pure-Go code from the guest compiler.
-const guestPath = "github.com/goplus/spx/v4/llgo"
+const (
+	spxPath   = "github.com/goplus/spx/v4"
+	guestPath = spxPath + "/llgo"
+)
 
-// Use the same declarations to generate guest stubs and to dispatch calls.
-// Only the explicitly listed methods are visible to a script.
-func (g *scriptGame) hostPackage() interp.HostPackage {
-	pkg := g.basePackage()
-	pkg.Path = guestPath
-	g.bindSprites(&pkg)
-	g.bindEvents(&pkg)
-	return pkg
-}
-
-// Keep the original import path and signatures for saved 3.7.7 images.
-func (g *scriptGame) basePackage() interp.HostPackage {
-	return interp.HostPackage{
-		Path: "github.com/goplus/spx/v4", Name: "spx",
-		Types: map[string]reflect.Type{"Key": reflect.TypeFor[spx.Key]()},
+// Link the same public method sets at build and run time. Only the
+// scheduler and special callback lifetimes need explicit calling modes.
+func (g *scriptGame) link(c *interp.Context, source []byte) error {
+	pkg := interp.HostPackage{
+		Path: guestPath, Name: "spx", Source: source, Adapt: g.adapt,
+		Types: map[string]reflect.Type{
+			"Key":           reflect.TypeFor[spx.Key](),
+			"EffectKind":    reflect.TypeFor[spx.EffectKind](),
+			"SwitchAction":  reflect.TypeOf(spx.Next),
+			"SpecialObject": reflect.TypeOf(spx.Mouse),
+			"PenColorParam": reflect.TypeFor[spx.PenColorParam](),
+		},
 		Funcs: map[string]any{
-			"Launch":        g.launch,
-			"WaitNextFrame": interp.Await(g.waitNextFrame),
-			"DeltaTime":     spx.DeltaTime,
-			"StageStart": interp.Async(func(f func()) func() {
-				g.OnStart(f)
-				return nil
-			}),
-			"StageKey": interp.Async(func(k spx.Key, f func()) func() {
-				g.OnKey__0(k, f)
-				return nil
-			}),
+			"DeltaTime":        spx.DeltaTime,
+			"WaitNextFrame":    interp.Await(g.waitNextFrame),
+			"BroadcastAndWait": interp.Await(g.broadcastAndWait),
+			"Listen":           interp.Async(g.listen),
 		},
 		Objects: map[string]interp.HostObject{
 			"Actor": {
-				Type: reflect.TypeFor[*spx.SpriteImpl](),
+				Type: reflect.TypeFor[*scriptSprite](),
 				Methods: map[string]any{
-					"Say__0":     (*spx.SpriteImpl).Say__0,
-					"Xpos":       (*spx.SpriteImpl).Xpos,
-					"Ypos":       (*spx.SpriteImpl).Ypos,
-					"SetXYpos":   (*spx.SpriteImpl).SetXYpos,
-					"SetXpos":    (*spx.SpriteImpl).SetXpos,
-					"SetYpos":    (*spx.SpriteImpl).SetYpos,
-					"ChangeXpos": (*spx.SpriteImpl).ChangeXpos,
-					"ChangeYpos": (*spx.SpriteImpl).ChangeYpos,
-					"OnStart": interp.Async(func(s *spx.SpriteImpl, f func()) func() {
-						s.OnStart(f)
-						return nil
-					}),
-					"OnKey__0": interp.Async(func(s *spx.SpriteImpl, k spx.Key, f func()) func() {
-						s.OnKey__0(k, f)
-						return nil
-					}),
+					"CloneWith":   interp.Await((*scriptSprite).clone),
+					"RemoveClone": interp.Await((*scriptSprite).removeClone),
+					"TouchStart":  interp.Async((*scriptSprite).touchStart),
 				},
 			},
 		},
 	}
+	if source != nil {
+		pkg.ImportPath = spxPath
+		return c.LinkPackage(pkg, g)
+	}
+	// Only previously compiled images call these names.
+	pkg.Funcs["Sleep"] = interp.Await(g.sleep)
+	pkg.Funcs["StageStart"] = interp.Async(func(f func()) func() { g.OnStart(f); return nil })
+	pkg.Funcs["StageClick"] = interp.Async(func(f func()) func() { g.OnClick(f); return nil })
+	pkg.Funcs["StageKey"] = interp.Async(func(k spx.Key, f func()) func() { g.OnKey__0(k, f); return nil })
+	if err := c.LinkPackage(pkg, g); err != nil {
+		return err
+	}
+	pkg.Path = spxPath
+	return c.LinkPackage(pkg, g)
+}
+
+// Blocking calls run on the engine scheduler. The guest sees the original
+// signature and yields until the engine has finished the operation.
+func (g *scriptGame) adapt(name string, method any) any {
+	base, _, _ := strings.Cut(strings.TrimPrefix(name, "Actor."), "__")
+	switch {
+	case name == "MainEntry", name == "Actor.Main", strings.HasPrefix(base, "SPX"):
+		return nil // engine lifecycle
+	case base == "Wait":
+		return interp.Await(g.sleep)
+	case strings.HasSuffix(base, "AndWait"), base == "Ask",
+		base == "Step", base == "StepTo", base == "Turn", base == "TurnTo",
+		base == "Glide", base == "GlideToXYpos", base == "GlideToTarget",
+		name == "Actor.Say__1", name == "Actor.Think__1", base == "SayWith", base == "ThinkWith":
+		return g.awaitAction(method)
+	}
+	return method
+}
+
+func (g *scriptGame) awaitAction(method any) any {
+	fn := reflect.ValueOf(method)
+	t := fn.Type()
+	if t.NumOut() != 0 || t.IsVariadic() {
+		return nil
+	}
+	done := reflect.TypeFor[func()]()
+	in := make([]reflect.Type, t.NumIn()+1)
+	for i := range t.NumIn() {
+		in[i] = t.In(i)
+	}
+	in[t.NumIn()] = done
+	reg := reflect.FuncOf(in, []reflect.Type{done}, false)
+	return interp.Await(reflect.MakeFunc(reg, func(args []reflect.Value) []reflect.Value {
+		var owner any = &g.Game
+		if t.NumIn() > 0 && t.In(0) == reflect.TypeFor[*scriptSprite]() {
+			owner = &args[0].Interface().(*scriptSprite).SpriteImpl
+		}
+		engine.Go(owner, func(ctx context.Context, _ any) {
+			fn.Call(args[:t.NumIn()])
+			if ctx.Err() == nil {
+				args[t.NumIn()].Call(nil)
+			}
+		})
+		return []reflect.Value{reflect.Zero(done)}
+	}).Interface())
 }
 
 type scriptGame struct {
 	spx.Game
-	actors      map[*spx.SpriteImpl]*scriptSprite
 	monitor     func(string, string) string
 	messages    map[int]chan struct{}
 	nextMessage int
 	entry       func()
-	sprite      func(string, *spx.SpriteImpl)
+	sprite      func(string, *scriptSprite)
 	cancel      context.CancelFunc
 	stopped     chan struct{}
 	err         error
@@ -83,17 +121,15 @@ type scriptGame struct {
 
 type scriptSprite struct {
 	spx.SpriteImpl
-	*scriptGame
+	owner  *scriptGame
 	class  string
-	source *spx.SpriteImpl
+	source *scriptSprite
 }
 
 func (s *scriptSprite) SPXClassName() string { return s.class }
 func (s *scriptSprite) Main() {
-	s.actors[&s.SpriteImpl] = s
-	s.sprite(s.Name(), &s.SpriteImpl)
+	s.owner.sprite(s.Name(), s)
 }
-func (g *scriptGame) actorSprite(a *spx.SpriteImpl) *scriptSprite { return g.actors[a] }
 func (g *scriptGame) SPXMonitorValue(target, name string) string {
 	if g.monitor == nil {
 		return ""
@@ -104,11 +140,10 @@ func (g *scriptGame) MainEntry() { g.entry() }
 
 // The engine owns the registration order. It calls MainEntry and then each
 // active sprite's Main during bootstrap, before dispatching OnStart.
-func (g *scriptGame) launch(names []string, entry func(), sprite func(string, *spx.SpriteImpl)) func() {
+func (g *scriptGame) Launch(names []string, entry func(), sprite func(string, *scriptSprite)) func() {
 	if g.stopped != nil {
 		panic("ispx: game already started")
 	}
-	g.actors = make(map[*spx.SpriteImpl]*scriptSprite)
 	g.messages = make(map[int]chan struct{})
 	g.entry, g.sprite = entry, sprite
 	g.stopped = make(chan struct{})

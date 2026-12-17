@@ -15,6 +15,12 @@ onTouchStart "Calf", other => {
 }
 
 onMsg "make", => {
+    // SetVolume and Volume come directly from the host sprite's method set.
+    setVolume 50
+    if volume != 50 {
+        panic("auto-linked sprite volume")
+    }
+    say "Waiting", 0.05
     setXYpos -75, 0
     marker = 42
     clone

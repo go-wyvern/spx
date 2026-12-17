@@ -47,17 +47,12 @@ func Build(files map[string][]byte) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("ispx: build XGo: %w", err)
 	}
-	src, err = guestImports(src)
-	if err != nil {
-		return nil, err
-	}
 	c := interp.NewContext()
 	if err := registerValues(c); err != nil {
 		return nil, err
 	}
 	c.Target = interp.TargetJSWasm
-	pkg := new(scriptGame).hostPackage()
-	pkg.Source = []byte(guest + valueSource() + spriteSource() + fmt.Sprintf(`
+	source := []byte(guest + valueSource() + spriteSource() + fmt.Sprintf(`
 const (
 	KeyRight Key = %d
 	KeyLeft Key = %d
@@ -66,7 +61,7 @@ const (
 	KeySpace Key = %d
 )
 `, spx.KeyRight, spx.KeyLeft, spx.KeyUp, spx.KeyDown, spx.KeySpace))
-	if err := c.RegisterPackage(pkg); err != nil {
+	if err := new(scriptGame).link(c, source); err != nil {
 		return nil, err
 	}
 	return c.CompileIR("main.go", src)
