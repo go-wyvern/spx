@@ -3,10 +3,10 @@ github.com/creack/goselect v0.1.2 h1:2DNy14+JPjRBgPzAd1thbQp4BSIihxcBf0IXhQXDRa0
 github.com/creack/goselect v0.1.2/go.mod h1:a/NhLweNvqIYMuxcMOuWY516Cimucms3DglDzQP3hKY=
 github.com/davecgh/go-spew v1.1.1 h1:vj9j/u1bqnvCEfJOwUhtlOARqs3+rkHYY13jYWTU97c=
 github.com/davecgh/go-spew v1.1.1/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=
-github.com/go-wyvern/llgo v0.0.0-20261217165001-1c6db158ff33 h1:wbayjiXZdP75hjodnyqVjViNapyZC8J/5XHezlXEGwU=
-github.com/go-wyvern/llgo v0.0.0-20261217165001-1c6db158ff33/go.mod h1:SO5384sg7gSZ0Pw8mtOQrf/WLiUf2ZkCvXYAa4TDmJY=
-github.com/go-wyvern/llgo/runtime v0.0.0-20261217165001-1c6db158ff33 h1:6B7uDGfjS2ccZb9lk+IWTlnWe9TLRV/hwQdYd2N3KrM=
-github.com/go-wyvern/llgo/runtime v0.0.0-20261217165001-1c6db158ff33/go.mod h1:NcTcOSW3D6G6dscUrNkxiLUnarJccKVHai8WWenEPHA=
+github.com/go-wyvern/llgo v0.0.0-20261217170116-1b6d41ac5667 h1:jF5qOgACwZjzSIYsC8fldg2cn+8PtB+ADCgJ+K7vOg0=
+github.com/go-wyvern/llgo v0.0.0-20261217170116-1b6d41ac5667/go.mod h1:SO5384sg7gSZ0Pw8mtOQrf/WLiUf2ZkCvXYAa4TDmJY=
+github.com/go-wyvern/llgo/runtime v0.0.0-20261217170116-1b6d41ac5667 h1:xxKEeM7ZmuG3bfF0rOyQWiUd8ChnzkLJamq3tEV/oYA=
+github.com/go-wyvern/llgo/runtime v0.0.0-20261217170116-1b6d41ac5667/go.mod h1:NcTcOSW3D6G6dscUrNkxiLUnarJccKVHai8WWenEPHA=
 github.com/goccy/go-yaml v1.19.2 h1:PmFC1S6h8ljIz6gMRBopkjP1TVT7xuwrButHID66PoM=
 github.com/goccy/go-yaml v1.19.2/go.mod h1:XBurs7gK8ATbW4ZPGKgcbrY1Br56PdM69F7LkFRi1kA=
 github.com/google/go-cmp v0.6.0 h1:ofyhxvXcZhMsU5ulbFiLKl/XBFqE1GSq7atu8tAmTRI=

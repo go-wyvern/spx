@@ -36,7 +36,7 @@ cd -- "$script_dir"
 if [ "${GOTOOLCHAIN:-}" = go1.26.5 ]; then
     export GOTOOLCHAIN=go1.26.5+auto
 fi
-GOOS=js GOARCH=wasm "$llgo" build -tags=llgo.dylink,llgo.wasm.fibercache \
+GOOS=js GOARCH=wasm "$llgo" build -tags=llgo.dylink,llgo.wasm.fibercache,llgo.wasm.nocallers \
     -pclntab=none -O1 -goroutine-stack-size=512KB -o "$script_dir/ispx.wasm" .
 # LLGo bundles the Emscripten factory for this specific binary in its loader.
 # A directory shared with another LLGo program may have a different owner.

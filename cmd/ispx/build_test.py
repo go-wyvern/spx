@@ -86,7 +86,7 @@ if owner:
                 call = json.loads(calls[0])
                 self.assertEqual(call["directory"], str(self.module))
                 self.assertEqual(call["arguments"], [
-                    "build", "-tags=llgo.dylink,llgo.wasm.fibercache",
+                    "build", "-tags=llgo.dylink,llgo.wasm.fibercache,llgo.wasm.nocallers",
                     "-pclntab=none", "-O1", "-goroutine-stack-size=512KB", "-o", str(self.output), ".",
                 ])
                 self.assertEqual(call["environment"], {

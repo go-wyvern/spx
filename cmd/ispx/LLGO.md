@@ -39,6 +39,8 @@ cp cmd/ispx/wasm_exec.js "$SITE/go.wasm.exec.js"
 
 在启用 COOP 和 COEP 的本地站点打开游戏。用其他项目替换 `project` 后只需重新编译脚本和打包资源。普通 Web 入口使用 LLGo 生成的配套加载器。保持 `cmd/spx` 不变时，重新导出可能会覆盖它。
 
+发布构建使用 `-pclntab=none` 和 `llgo.wasm.nocallers` 以降低循环内记录调用位置的开销。宿主的 `runtime.Caller` 和错误堆栈会缺少信息。调试时可以去掉 `llgo.wasm.nocallers` 并重新编译。
+
 ## 范围
 
 浏览器只执行预编译项目。直接在浏览器里把源码编译为模块还需要可在 Web 环境运行的 XGo 包导入器、LLVM 代码生成和链接工具。没有远程编译服务，也不会回退到 ixgo。原生启动器的 `Init(nil)` 和 AI profile 尚未接入。普通 Web 的验证不覆盖 Worker、小游戏和小程序。根模块依赖跟随 dev，实际 Web 宿主依赖由本目录的子模块决定。
