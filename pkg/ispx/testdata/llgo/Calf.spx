@@ -1,0 +1,14 @@
+onStart => {
+    setXYpos -100, 0
+    for i := 0; i < 10; i++ {
+        waitNextFrame
+        changeXpos 4
+    }
+    say "Hello LLGo"
+}
+
+onKey KeyRight, => {
+    waitNextFrame
+    changeXpos 110
+    say "Right!"
+}

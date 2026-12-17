@@ -19,13 +19,14 @@ class InterpreterBuildTest(unittest.TestCase):
         self.script = self.module / "build.sh"
         self.script.write_text(Path(__file__).with_name("build.sh").read_text(encoding="utf-8"), encoding="utf-8")
         self.output = self.module / "ispx.wasm"
-        self.log = self.root / "go-calls.jsonl"
+        self.loader = self.module / "wasm_exec.js"
+        self.log = self.root / "llgo-calls.jsonl"
         self.other_directory = self.root / "other working directory"
         self.other_directory.mkdir()
         self.bin = self.root / "bin"
         self.bin.mkdir()
-        go = self.bin / "go"
-        go.write_text(f"#!{sys.executable}\n" + r'''import json
+        self.llgo = self.bin / "llgo"
+        self.llgo.write_text(f"#!{sys.executable}\n" + r'''import json
 import os
 from pathlib import Path
 import sys
@@ -36,25 +37,34 @@ call = {
     "arguments": args,
     "environment": {key: os.environ.get(key) for key in ("GOOS", "GOARCH", "GOWORK", "GOTOOLCHAIN", "CGO_ENABLED")},
 }
-with Path(os.environ["MOCK_GO_LOG"]).open("a", encoding="utf-8") as log:
+with Path(os.environ["MOCK_LLGO_LOG"]).open("a", encoding="utf-8") as log:
     log.write(json.dumps(call) + "\n")
-code = int(os.environ["MOCK_GO_EXIT"])
+code = int(os.environ["MOCK_LLGO_EXIT"])
 if code:
     sys.exit(code)
-Path(args[args.index("-o") + 1]).write_text(Path.cwd().name, encoding="utf-8")
+out = Path(args[args.index("-o") + 1])
+out.write_text(Path.cwd().name, encoding="utf-8")
+owner = os.environ.get("MOCK_LLGO_OWNER", out.name)
+if owner:
+    out.with_name("wasm_exec.js").write_text(f"// llgo-wasm: {owner}\n", encoding="utf-8")
 ''', encoding="utf-8")
-        go.chmod(0o755)
+        self.llgo.chmod(0o755)
 
-    def build(self, *arguments, profile=None, go_exit=0):
+    def build(self, *arguments, profile=None, llgo_exit=0, toolchain="go1.26.2", llgo=None, owner=None):
         self.log.unlink(missing_ok=True)
         environment = dict(os.environ)
-        environment.pop("SPX_ISPX_PROFILE", None)
+        for key in ("SPX_ISPX_PROFILE", "LLGO", "MOCK_LLGO_OWNER"):
+            environment.pop(key, None)
+        if llgo is not None:
+            environment["LLGO"] = str(llgo)
+        if owner is not None:
+            environment["MOCK_LLGO_OWNER"] = owner
         environment.update({
             "PATH": f"{self.bin}{os.pathsep}{environment['PATH']}",
-            "MOCK_GO_LOG": str(self.log),
-            "MOCK_GO_EXIT": str(go_exit),
+            "MOCK_LLGO_LOG": str(self.log),
+            "MOCK_LLGO_EXIT": str(llgo_exit),
             "GOOS": "linux", "GOARCH": "arm64",
-            "GOWORK": "off", "GOTOOLCHAIN": "go1.26.2", "CGO_ENABLED": "0",
+            "GOWORK": "off", "GOTOOLCHAIN": toolchain, "CGO_ENABLED": "0",
         })
         if profile is not None:
             environment["SPX_ISPX_PROFILE"] = profile
@@ -63,13 +73,10 @@ Path(args[args.index("-o") + 1]).write_text(Path.cwd().name, encoding="utf-8")
             env=environment, capture_output=True, text=True,
         )
 
-    def test_profiles_build_from_any_directory_to_the_same_wasm_file(self):
-        for profile, arguments, module in (
-            (None, (), "ai"), ("", (), "ai"),
-            ("base", (), ""), ("ai", (), "ai"),
-            (None, ("--base",), ""), ("base", ("--ai",), "ai"),
-            ("ai", ("--base",), ""), ("unknown", ("--base",), ""),
-            ("unknown", ("--ai",), "ai"),
+    def test_profiles_build_matching_host_and_loader_from_any_directory(self):
+        for profile, arguments in (
+            (None, ()), ("", ()), ("base", ()),
+            (None, ("--base",)), ("ai", ("--base",)), ("unknown", ("--base",)),
         ):
             with self.subTest(profile=profile, arguments=arguments):
                 result = self.build(*arguments, profile=profile)
@@ -77,21 +84,39 @@ Path(args[args.index("-o") + 1]).write_text(Path.cwd().name, encoding="utf-8")
                 calls = self.log.read_text(encoding="utf-8").splitlines()
                 self.assertEqual(len(calls), 1)
                 call = json.loads(calls[0])
-                self.assertEqual(call["directory"], str(self.module / module))
-                args = call["arguments"]
-                self.assertEqual(args[0], "build")
-                self.assertEqual(args[-1], ".")
-                self.assertEqual(args[args.index("-o") + 1], str(self.output))
+                self.assertEqual(call["directory"], str(self.module))
+                self.assertEqual(call["arguments"], [
+                    "build", "-tags=llgo.dylink,llgo.wasm.fibercache",
+                    "-pclntab=none", "-O1", "-goroutine-stack-size=512KB", "-o", str(self.output), ".",
+                ])
                 self.assertEqual(call["environment"], {
                     "GOOS": "js", "GOARCH": "wasm",
                     "GOWORK": "off", "GOTOOLCHAIN": "go1.26.2", "CGO_ENABLED": "0",
                 })
-                self.assertEqual(self.output.read_text(encoding="utf-8"), module or "ispx")
+                self.assertEqual(self.output.read_text(encoding="utf-8"), "ispx")
+                self.assertEqual(self.loader.read_text(), "// llgo-wasm: ispx.wasm\n")
                 self.assertEqual(list(self.root.rglob("*.wasm")), [self.output])
 
-    def test_invalid_profile_or_arguments_do_not_invoke_go(self):
+    def test_llgo_override_accepts_paths_with_spaces(self):
+        custom = self.other_directory / "custom llgo"
+        self.llgo.rename(custom)
+        for path in (custom, "./custom llgo"):
+            with self.subTest(path=path):
+                result = self.build(llgo=path)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertTrue(self.loader.is_file())
+
+    def test_missing_or_wrong_loader_cannot_be_paired_with_host(self):
+        for owner in ("", "other.wasm"):
+            with self.subTest(owner=owner):
+                result = self.build(owner=owner)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("matching LLGo loader", result.stderr)
+
+    def test_invalid_profile_or_arguments_do_not_invoke_llgo(self):
         for profile, arguments in (
             ("unknown", ()), (None, ("--unknown",)), (None, ("",)),
+            ("ai", ()), (None, ("--ai",)), ("base", ("--ai",)),
             (None, ("--base", "--ai")), (None, ("--help", "--base")),
         ):
             with self.subTest(profile=profile, arguments=arguments):
@@ -110,22 +135,16 @@ Path(args[args.index("-o") + 1]).write_text(Path.cwd().name, encoding="utf-8")
                 self.assertIn("Usage:", result.stdout)
                 self.assertFalse(self.log.exists())
 
-    def test_base_build_does_not_require_ai_and_default_does_not_fall_back(self):
+    def test_installer_can_select_the_llgo_module_toolchain(self):
         (self.module / "ai").rmdir()
-        for arguments, profile in ((("--base",), None), ((), "base")):
-            with self.subTest(arguments=arguments, profile=profile):
-                result = self.build(*arguments, profile=profile)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(self.output.read_text(encoding="utf-8"), "ispx")
-        result = self.build()
-        self.assertNotEqual(result.returncode, 0)
-        self.assertFalse(self.log.exists())
-        self.assertEqual(self.output.read_text(encoding="utf-8"), "ispx")
+        result = self.build(toolchain="go1.26.5")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(self.log.read_text())["environment"]["GOTOOLCHAIN"], "go1.26.5+auto")
 
-    def test_go_build_failure_preserves_the_exit_code(self):
+    def test_llgo_build_failure_preserves_the_exit_code(self):
         for arguments in ((), ("--base",)):
             with self.subTest(arguments=arguments):
-                result = self.build(*arguments, go_exit=7)
+                result = self.build(*arguments, llgo_exit=7)
                 self.assertEqual(result.returncode, 7, result.stderr)
                 self.assertEqual(len(self.log.read_text(encoding="utf-8").splitlines()), 1)
                 self.assertFalse(self.output.exists())

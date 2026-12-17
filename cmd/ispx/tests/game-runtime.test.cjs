@@ -156,6 +156,24 @@ test('forwards XGo sources alongside SPX scripts and JSON to the interpreter', (
     assert.deepEqual(Buffer.from(inputs['helper.xgo']), source.content)
 })
 
+test('passes the root game.llgo to the existing interpreter and reports its error', async () => {
+    const { runner, context, calls } = newRunner('normal')
+    await runner.InitEngine()
+    const error = vm.runInContext('new Error("unsupported IR")', context)
+    let inputs
+    context.ispx_build = files => { inputs = files; return error }
+    const image = Buffer.from([0, 1, 2, 255])
+    await assert.rejects(runner.InitGame({
+        'game.llgo': { content: image },
+        'assets/game.llgo': { content: [] },
+        'assets/index.json': { content: [] },
+    }), err => err === error)
+    assert.deepEqual(Object.keys(inputs).sort(), ['assets/index.json', 'game.llgo'])
+    assert.deepEqual(Buffer.from(inputs['game.llgo']), image)
+    assert.deepEqual(Object.keys(runner.projectFilesMeta).sort(), ['assets/game.llgo', 'assets/index.json'])
+    assert.equal(calls.filter(call => call === 'logic.load').length, 1)
+})
+
 for (const mode of ['normal', 'miniprogram', 'worker', 'minigame']) {
     test(`preserves runtime bootstrap and project startup in ${mode} mode`, async () => {
         const { runner, context, calls, downloads, progress } = newRunner(mode)

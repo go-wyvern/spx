@@ -14,227 +14,194 @@
  * limitations under the License.
  */
 
+// Package ispx runs SPX projects with an interpreter supplied by the host.
 package ispx
 
 import (
+	"bytes"
+	"errors"
+	"flag"
 	"fmt"
+	"go/types"
 	"io/fs"
+	"runtime"
 	"sync"
 
-	"github.com/goplus/ixgo"
-	"github.com/goplus/ixgo/transform"
-	"github.com/goplus/ixgo/xgobuild"
 	spxfs "github.com/goplus/spx/v4/fs"
 	"github.com/goplus/spx/v4/internal/engine"
 	"github.com/goplus/spx/v4/internal/spxproject"
 	"github.com/goplus/spx/v4/pkg/ispx/internal/memfs"
+	"github.com/goplus/xgo/x/build"
 )
 
-var (
-	mu          sync.Mutex
-	ixgoCtx     *ixgo.Context
-	ixgoInterp  *ixgo.Interp
-	runDone     chan struct{}
-	optimizeSSA bool
-)
-
-var preloadImportPaths = []string{
-	"fmt",
-	"io",
-	"io/fs",
-	"math",
-	"os",
-	"reflect",
-	"strconv",
-	"strings",
-	"sync",
-	"sync/atomic",
-	"time",
-	spxPackagePath,
-	"github.com/goplus/spx/v4/pkg/scratchcompat",
-	"github.com/qiniu/x/osx",
-	"github.com/qiniu/x/stringslice",
-	"github.com/qiniu/x/stringutil",
-	"github.com/qiniu/x/xgo",
-	"github.com/qiniu/x/xgo/ng",
+// Interpreter is the subset of LLGo's *interp.Context used by ispx.
+// The executable owns the context and its toolchain dependency.
+type Interpreter interface {
+	CompileIR(filename string, source []byte) ([]byte, error)
+	RunIR(ir []byte) (int, error)
 }
 
-// ixgo needs an interpreted version of the generic XGo widget lookup hook.
-// See https://github.com/goplus/builder/issues/765#issuecomment-2313915805.
-const widgetLookupPatch = `
-package spx
-
-import . "` + spxPackagePath + `"
-
-func XGot_Game_XGox_GetWidget[T any](sg ShapeGetter, name WidgetName) *T {
-	widget, ok := GetWidget(sg, name).(any).(*T)
-	if !ok {
-		panic("GetWidget: type mismatch - " + name)
-	}
-	return widget
-}
-`
-
-// InitOption configures interpreter initialization.
-type InitOption func(*initOptions)
-
-type initOptions struct {
-	optimizeSSA bool
+var session struct {
+	sync.Mutex
+	ctx  Interpreter
+	ir   []byte
+	done chan struct{}
 }
 
-// WithSSAOptimization enables ixgo's default SSA transformation pipeline before
-// creating the interpreter.
-func WithSSAOptimization() InitOption {
-	return func(options *initOptions) {
-		options.optimizeSSA = true
-	}
+func init() {
+	p := spxproject.New()
+	build.RegisterClassFileType(p.Ext, p.Class, p.Works, p.PkgPaths...)
 }
 
-// ConfigureFilesystemRoots sets strict project and asset roots before Init.
+// ConfigureFilesystemRoots installs the native launcher's project and asset roots.
 func ConfigureFilesystemRoots(projectDir, assetDir string) error {
-	mu.Lock()
-	defer mu.Unlock()
-	if ixgoCtx != nil {
-		return fmt.Errorf("ispx: filesystem roots must be configured before Init")
+	session.Lock()
+	defer session.Unlock()
+	if session.ctx != nil {
+		return errors.New("ispx: filesystem roots must be configured before Init")
 	}
 	return engine.SetFilesystemRoots(projectDir, assetDir)
 }
 
-// Init initializes the interpreter once. A nil ctx selects the defaults from
-// [NewContext]. A nil ctx.Lookup adds no external import directories.
-// The caller must leave ctx unchanged after initialization.
-func Init(ctx *ixgo.Context, options ...InitOption) error {
-	mu.Lock()
-	defer mu.Unlock()
-
-	if ixgoCtx != nil {
-		panic("ispx: already initialized")
+// Init attaches the host's LLGo interpreter once.
+func Init(ctx Interpreter) error {
+	session.Lock()
+	defer session.Unlock()
+	if session.ctx != nil {
+		return errors.New("ispx: already initialized")
 	}
-
-	var opts initOptions
-	for _, option := range options {
-		option(&opts)
-	}
-
 	if ctx == nil {
-		ctx = NewContext(ixgo.SupportMultipleInterp | ixgo.EnableCachedReg | xgobuild.StaticLoad)
+		return errors.New("ispx: this host has no LLGo interpreter")
 	}
-	if ctx.Lookup == nil {
-		ctx.Lookup = func(string, string) (string, bool) { return "", false }
-	}
-	ctx.SetPanic(logRuntimePanic)
-
-	for _, path := range preloadImportPaths {
-		ctx.Loader.Import(path)
-	}
-
-	if err := ctx.RegisterPatch(spxPackagePath, widgetLookupPatch); err != nil {
-		return fmt.Errorf("failed to register spx patch: %w", err)
-	}
-
-	ixgoCtx = ctx
-	optimizeSSA = opts.optimizeSSA
+	session.ctx = ctx
 	return nil
 }
 
-// Build builds the spx code from the provided files into the interpreter.
-func Build(files map[string][]byte) error {
-	return BuildFS(memfs.FS(files))
+// Build compiles project source files to an image owned by the caller.
+func Build(files map[string][]byte) ([]byte, error) {
+	session.Lock()
+	defer session.Unlock()
+	return compile(memfs.FS(files))
 }
 
-// BuildFS builds from a borrowed file system that must remain usable while the
-// Engine can load project resources.
+func compile(fsys fs.FS) ([]byte, error) {
+	if session.ctx == nil {
+		return nil, errors.New("ispx: not initialized")
+	}
+	if session.done != nil {
+		return nil, errors.New("ispx: already running")
+	}
+	// In the browser, XGo must resolve imports from the interpreter's
+	// package metadata. The desktop importer shells out to the Go tool.
+	var builder *build.Context
+	if imp, ok := session.ctx.(types.Importer); ok {
+		builder = build.NewContext(imp, nil)
+	} else if runtime.GOOS == "js" {
+		return nil, errors.New("ispx: LLGo browser compilation is unavailable (missing in-memory package importer)")
+	} else {
+		builder = build.Default()
+	}
+	src, err := builder.BuildFSDir(parserFS{fsys}, ".")
+	if err != nil {
+		return nil, fmt.Errorf("ispx: build XGo: %w", err)
+	}
+	return session.ctx.CompileIR("main.go", src)
+}
+
+// BuildFS prepares a project for Run. A saved image bypasses the frontend.
+// Retain the supplied filesystem for lazy loads only after preparation succeeds.
 func BuildFS(fsys fs.FS) error {
-	stopRunAndLock()
-	defer mu.Unlock()
-
-	if ixgoCtx == nil {
-		panic("ispx: not initialized")
+	session.Lock()
+	defer session.Unlock()
+	if session.ctx == nil {
+		return errors.New("ispx: not initialized")
 	}
-
-	// Release previous interpreter resources if any.
-	if ixgoInterp != nil {
-		ixgoInterp.UnsafeRelease()
-		ixgoInterp = nil
+	if session.done != nil {
+		return errors.New("ispx: already running")
 	}
-
-	source, err := xgobuild.BuildFSDir(ixgoCtx, parserFS{fsys}, ".")
+	ir, err := fs.ReadFile(fsys, "game.llgo")
+	if errors.Is(err, fs.ErrNotExist) {
+		ir, err = compile(fsys)
+	}
 	if err != nil {
-		return fmt.Errorf("failed to build XGo source: %w", err)
+		return err
 	}
-
-	pkg, err := ixgoCtx.LoadFile("main.go", source)
-	if err != nil {
-		return fmt.Errorf("failed to load XGo source: %w", err)
+	if err := checkImage(ir); err != nil {
+		return err
 	}
-	if optimizeSSA {
-		if err := transform.Transform(pkg); err != nil {
-			return fmt.Errorf("failed to transform SSA: %w", err)
-		}
-	}
-
-	interp, err := ixgoCtx.NewInterp(pkg)
-	if err != nil {
-		return fmt.Errorf("failed to create interp: %w", err)
-	}
-
-	// Project resources are loaded lazily from Engine callbacks, so publish
-	// the new schema only after every fallible build step has succeeded. A
-	// failed rebuild must not replace a previously working resource source.
 	spxfs.RegisterSchema("", func(path string) (spxfs.Dir, error) {
 		return newResourceDir(fsys, path), nil
 	})
-	ixgoInterp = interp
+	session.ir = ir
 	return nil
 }
 
-// Run runs the interpreter. It blocks until the interpreter exits. After it
-// returns, the interpreter must be rebuilt before running again.
-func Run() (exitCode int, err error) {
-	mu.Lock()
-	if ixgoInterp == nil {
-		mu.Unlock()
-		panic("ispx: not built")
+func checkImage(ir []byte) error {
+	if len(ir) == 0 {
+		return errors.New("ispx: empty game.llgo")
 	}
-	if runDone != nil {
-		mu.Unlock()
-		panic("ispx: already running")
+	// The legacy browser format embeds a Wasm module. Its RunIR path
+	// instantiates another runtime and must never be used by this host.
+	if bytes.HasPrefix(ir, []byte("LLGOWM01")) {
+		return errors.New("ispx: game.llgo contains a standalone Wasm module; LLGo in-process IR is required")
 	}
-	ctx, interp := ixgoCtx, ixgoInterp
-	runDone = make(chan struct{})
-	mu.Unlock()
+	return nil
+}
 
+// Run executes a supplied image or the last project prepared by BuildFS.
+func Run(images ...[]byte) (int, error) {
+	session.Lock()
+	if session.done != nil {
+		session.Unlock()
+		return 2, errors.New("ispx: already running")
+	}
+	ctx, ir := session.ctx, session.ir
+	switch len(images) {
+	case 0:
+		if ir == nil {
+			session.Unlock()
+			return 2, errors.New("ispx: project not ready")
+		}
+	case 1:
+		ir = images[0]
+	default:
+		session.Unlock()
+		return 2, errors.New("ispx: expected at most one image")
+	}
+	if ctx == nil {
+		session.Unlock()
+		return 2, errors.New("ispx: not initialized")
+	}
+	if err := checkImage(ir); err != nil {
+		session.Unlock()
+		return 2, err
+	}
+	session.done = make(chan struct{})
+	session.Unlock()
 	defer func() {
-		mu.Lock()
-		close(runDone)
-		runDone = nil
-		mu.Unlock()
+		session.Lock()
+		close(session.done)
+		session.done = nil
+		session.Unlock()
 	}()
-
-	return ctx.RunInterp(interp, "main.go", nil)
+	// A linked game shares the host's flag package. SPX registers its flags
+	// at startup, so each invocation needs a fresh command line.
+	if runtime.GOOS == "js" {
+		old := flag.CommandLine
+		flag.CommandLine = flag.NewFlagSet(old.Name(), flag.ContinueOnError)
+		defer func() { flag.CommandLine = old }()
+	}
+	return ctx.RunIR(ir)
 }
 
-// Shutdown requests the game to stop and waits for it to exit.
+// Shutdown requests SPX teardown and waits for the game entry to return.
 func Shutdown() error {
-	stopRunAndLock()
-	mu.Unlock()
-	return nil
-}
-
-// stopRunAndLock requests exit for any active Run and returns with mu held.
-func stopRunAndLock() {
-	mu.Lock()
-	for runDone != nil {
-		done := runDone
-		mu.Unlock()
-
+	session.Lock()
+	done := session.done
+	session.Unlock()
+	if done != nil {
 		engine.RequestExit(0)
 		<-done
-
-		mu.Lock()
 	}
-}
-
-func init() {
-	xgobuild.RegisterProject(spxproject.New())
+	return nil
 }

@@ -19,13 +19,25 @@
 package main
 
 import (
-	"github.com/goplus/ixgo"
+	_ "math"
+	_ "reflect"
+
+	// Link the script ABI once, including the package defining the List and Value aliases.
+	_ "github.com/goplus/spx/v4"
+	_ "github.com/goplus/spx/v4/internal/core/scratch"
 	"github.com/goplus/spx/v4/pkg/ispx"
+	_ "github.com/goplus/spx/v4/pkg/scratchcompat"
+	"github.com/xgo-dev/llgo/interp"
 )
 
+func newInterpreter() *interp.Context {
+	ctx := interp.NewContext()
+	ctx.Target = interp.TargetJSModule
+	return ctx
+}
+
 func main() {
-	ctx := ispx.NewContext(ixgo.SupportMultipleInterp | ixgo.EnableCachedReg)
-	if err := ispx.Init(ctx); err != nil {
+	if err := ispx.Init(newInterpreter()); err != nil {
 		panic(err)
 	}
 	select {}

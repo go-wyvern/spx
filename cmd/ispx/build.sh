@@ -2,11 +2,11 @@
 set -euo pipefail
 
 usage() {
-    echo "Usage: $0 [--base|--ai]"
-    echo "Build ispx.wasm; SPX_ISPX_PROFILE selects base or ai (default: ai)."
+    echo "Usage: $0 [--base]"
+    echo "Build the LLGo dynamic host and its matching wasm_exec.js loader."
 }
 
-profile="${SPX_ISPX_PROFILE:-ai}"
+profile="${SPX_ISPX_PROFILE:-base}"
 if [ "$#" -gt 1 ]; then
     usage >&2
     exit 2
@@ -18,13 +18,29 @@ if [ "$#" -eq 1 ]; then
         *) usage >&2; exit 2 ;;
     esac
 fi
-
-script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 case "$profile" in
-    base) module_dir="$script_dir" ;;
-    ai) module_dir="$script_dir/ai" ;;
-    *) echo "Invalid SPX_ISPX_PROFILE: $profile (expected base or ai)" >&2; exit 2 ;;
+    base) ;;
+    ai) echo "The AI profile is unavailable with LLGo." >&2; exit 2 ;;
+    *) echo "Invalid SPX_ISPX_PROFILE: $profile (expected base)" >&2; exit 2 ;;
 esac
-cd -- "$module_dir"
 
-GOOS=js GOARCH=wasm go build -trimpath -ldflags "-s -w" -o "$script_dir/ispx.wasm" .
+llgo="${LLGO:-llgo}"
+case "$llgo" in
+    /*) ;;
+    */*) llgo="$PWD/$llgo" ;;
+esac
+script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+cd -- "$script_dir"
+# The SPX installer pins its own toolchain. Let Go honor the higher
+# minimum version in this module when invoked by that installer.
+if [ "${GOTOOLCHAIN:-}" = go1.26.5 ]; then
+    export GOTOOLCHAIN=go1.26.5+auto
+fi
+GOOS=js GOARCH=wasm "$llgo" build -tags=llgo.dylink,llgo.wasm.fibercache \
+    -pclntab=none -O1 -goroutine-stack-size=512KB -o "$script_dir/ispx.wasm" .
+# LLGo bundles the Emscripten factory for this specific binary in its loader.
+# A directory shared with another LLGo program may have a different owner.
+if ! IFS= read -r marker < wasm_exec.js || [ "$marker" != "// llgo-wasm: ispx.wasm" ]; then
+    echo "Missing matching LLGo loader for ispx.wasm in $script_dir/wasm_exec.js" >&2
+    exit 1
+fi

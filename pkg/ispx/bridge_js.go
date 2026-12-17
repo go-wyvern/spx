@@ -25,6 +25,7 @@ import (
 
 	"github.com/goplus/spx/v4"
 	spxlog "github.com/goplus/spx/v4/internal/base/log"
+	"github.com/goplus/spx/v4/pkg/ispx/internal/memfs"
 )
 
 // JavaScript built-in types.
@@ -43,7 +44,7 @@ func init() {
 	registerJSFunc("ispx_input_session_status", ispxInputSessionStatus)
 }
 
-// ispxBuild is the JavaScript interface for [Build].
+// ispxBuild prepares source files or a saved image for the next start.
 func ispxBuild(args []js.Value) any {
 	if len(args) == 0 {
 		return errors.New("missing files argument")
@@ -59,7 +60,7 @@ func ispxBuild(args []js.Value) any {
 		return fmt.Errorf("failed to convert files: %w", err)
 	}
 
-	if err := Build(files); err != nil {
+	if err := BuildFS(memfs.FS(files)); err != nil {
 		return fmt.Errorf("failed to build: %w", err)
 	}
 	return nil

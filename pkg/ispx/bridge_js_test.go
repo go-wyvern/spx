@@ -23,15 +23,12 @@ import (
 	"encoding/json"
 	"math"
 	"reflect"
-	"strconv"
 	"strings"
-	"sync"
 	"syscall/js"
 	"testing"
 	"testing/synctest"
 	"time"
 
-	"github.com/goplus/ixgo"
 	spx "github.com/goplus/spx/v4"
 )
 
@@ -192,9 +189,9 @@ func TestExportedStartRejectsInvalidInputSession(t *testing.T) {
 }
 
 func TestStartFailureCancelsPreparedInputSession(t *testing.T) {
-	for _, state := range []string{"not built", "already running"} {
+	for _, state := range []string{"project not ready", "already running"} {
 		t.Run(state, func(t *testing.T) {
-			isolateInterpreter(t)
+			isolateSession(t)
 			reported := make(chan string, 1)
 			setJSFunction(t, "gdspx_ext_on_runtime_panic", func(_ js.Value, args []js.Value) any {
 				reported <- args[0].String()
@@ -202,43 +199,10 @@ func TestStartFailureCancelsPreparedInputSession(t *testing.T) {
 			})
 			setJSFunction(t, "gdspx_ext_request_reset", func(_ js.Value, _ []js.Value) any { return nil })
 			start := js.Global().Get("ispx_start")
-			var firstRun <-chan struct{}
+			var firstRun chan struct{}
 			if state == "already running" {
-				entered, release := make(chan struct{}), make(chan struct{})
-				releaseRun := sync.OnceFunc(func() { close(release) })
-				defer releaseRun()
-				ctx := ixgo.NewContext(ixgo.SupportMultipleInterp)
-				ctx.RegisterExternal("main.wait", func() { close(entered); <-release })
-				pkg, err := ctx.LoadFile("main.go", "package main; func wait() {}; func main() { wait() }")
-				if err != nil {
-					t.Fatal(err)
-				}
-				interp, err := ctx.NewInterp(pkg)
-				if err != nil {
-					t.Fatal(err)
-				}
-				mu.Lock()
-				ixgoCtx, ixgoInterp = ctx, interp
-				mu.Unlock()
-				if result := start.Invoke(); !result.IsNull() {
-					t.Fatalf("first ispx_start = %v, want null", result)
-				}
-				select {
-				case <-entered:
-				case <-time.After(5 * time.Second):
-					t.Fatal("first interpreter did not enter the program")
-				}
-				mu.Lock()
-				firstRun = runDone
-				mu.Unlock()
-				t.Cleanup(func() {
-					releaseRun()
-					select {
-					case <-firstRun:
-					case <-time.After(5 * time.Second):
-						t.Error("first interpreter did not finish during cleanup")
-					}
-				})
+				firstRun = make(chan struct{})
+				session.done = firstRun
 			}
 			if result := start.Invoke(map[string]any{"mode": "record"}); !result.IsNull() {
 				t.Fatalf("ispx_start = %v, want null", result)
@@ -260,12 +224,12 @@ func TestStartFailureCancelsPreparedInputSession(t *testing.T) {
 					time.Sleep(time.Millisecond)
 				}
 			}
-			if want := "interpreter exited with panic: ispx: " + state; message != want {
+			if want := "interpreter exited with code 2: ispx: " + state; message != want {
 				t.Fatalf("runtime error = %q, want %q", message, want)
 			}
-			mu.Lock()
-			unchanged := runDone == firstRun
-			mu.Unlock()
+			session.Lock()
+			unchanged := session.done == firstRun
+			session.Unlock()
 			if !unchanged {
 				t.Fatal("failed startup replaced the existing run")
 			}
@@ -329,8 +293,8 @@ func TestJSFilesConversionPreservesBinaryData(t *testing.T) {
 	}
 }
 
-func TestExportedBuildValidatesAndBuildsFiles(t *testing.T) {
-	initTestInterpreter(t)
+func TestExportedBuildPreparesConfiguration(t *testing.T) {
+	isolateSession(t)
 	build := js.Global().Get("ispx_build")
 	for _, test := range []struct {
 		name string
@@ -348,21 +312,22 @@ func TestExportedBuildValidatesAndBuildsFiles(t *testing.T) {
 			}
 		})
 	}
-	// Compilation may perform asynchronous filesystem operations in Node, so
-	// call the Go handler without suspending JavaScript's event loop in Invoke.
-	invalid := js.ValueOf(map[string]any{"main.xgo": copyBytesToJS([]byte("func main( {"))})
-	if err, ok := ispxBuild([]js.Value{invalid}).(error); !ok || !strings.Contains(err.Error(), "failed to build: failed to build XGo source") {
-		t.Fatalf("invalid source error = %v", err)
+	for _, name := range []string{"ispx_build", "ispx_start", "ispx_stop", "ispx_input_session_status", "ispx_input_recording_finish"} {
+		if js.Global().Get(name).Type() != js.TypeFunction {
+			t.Errorf("missing JavaScript function %s", name)
+		}
 	}
-	files := js.ValueOf(map[string]any{"main.xgo": copyBytesToJS([]byte("func main() {}\n"))})
-	if result := ispxBuild([]js.Value{files}); result != nil {
-		t.Fatalf("successful build = %v, want nil", result)
+	if err := Init(&testInterpreter{}); err != nil {
+		t.Fatal(err)
 	}
-	mu.Lock()
-	built := ixgoInterp != nil
-	mu.Unlock()
-	if !built {
-		t.Fatal("JavaScript build did not publish an interpreter")
+	if msg := assertJSError(t, build.Invoke(map[string]any{"main.spx": copyBytesToJS([]byte("onStart => {}"))})); !strings.Contains(msg, "missing in-memory package importer") {
+		t.Fatal(msg)
+	}
+	if msg := assertJSError(t, build.Invoke(map[string]any{"game.llgo": copyBytesToJS([]byte("LLGOWM01"))})); !strings.Contains(msg, "standalone Wasm") {
+		t.Fatal(msg)
+	}
+	if result := build.Invoke(map[string]any{"game.llgo": copyBytesToJS([]byte("test IR"))}); !result.IsNull() || string(session.ir) != "test IR" {
+		t.Fatalf("ispx_build = %v, ir = %q", result, session.ir)
 	}
 }
 
@@ -415,51 +380,9 @@ func TestJSInputSessionDefaults(t *testing.T) {
 	}
 }
 
-func TestEmbeddedInterpreterRecoversFromUnavailableImport(t *testing.T) {
-	isolateInterpreter(t)
-	ctx := NewContext(ixgo.SupportMultipleInterp)
-	ctx.Lookup = nil
-	// The browser has no Go source directories. Node can read the host GOROOT.
-	ctx.BuildContext.IsDir = func(string) bool { return false }
-	if err := Init(ctx); err != nil {
-		t.Fatal(err)
-	}
-	setJSFunction(t, "gdspx_ext_request_reset", func(js.Value, []js.Value) any {
-		t.Error("compile error requested an engine reset")
-		return nil
-	})
-	build := func(filename, source string) any {
-		files := js.ValueOf(map[string]any{filename: copyBytesToJS([]byte(source))})
-		return ispxBuild([]js.Value{files})
-	}
-	for _, importPath := range []string{"syscall/js", "net/http"} {
-		result := build("main.spx", "import _ "+strconv.Quote(importPath)+"\n")
-		if err, ok := result.(error); !ok || !strings.Contains(err.Error(), "main.spx:") || !strings.Contains(err.Error(), "not found package") {
-			t.Fatalf("build with %q = %v, want unresolved import at source position", importPath, result)
-		}
-	}
-	if result := build("main.xgo", "func main() {}\n"); result != nil {
-		t.Fatalf("build corrected game: %v", result)
-	}
-	if code, err := Run(); code != 0 || err != nil {
-		t.Fatalf("run corrected game = %d, %v", code, err)
-	}
-}
-
 func TestExportedStartReportsInterpreterFailure(t *testing.T) {
-	isolateInterpreter(t)
-	ctx := ixgo.NewContext(ixgo.SupportMultipleInterp)
-	pkg, err := ctx.LoadFile("main.go", `package main; func main() { panic("bridge failure") }`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	interp, err := ctx.NewInterp(pkg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	mu.Lock()
-	ixgoCtx, ixgoInterp = ctx, interp
-	mu.Unlock()
+	isolateSession(t)
+	// No project has been prepared.
 	messages := make(chan string, 1)
 	reset := make(chan struct{}, 1)
 	setJSFunction(t, "gdspx_ext_on_runtime_panic", func(_ js.Value, args []js.Value) any {
@@ -475,19 +398,19 @@ func TestExportedStartReportsInterpreterFailure(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("interpreter failure did not request a runtime reset")
 	}
-	if message := <-messages; !strings.Contains(message, "interpreter exited with code") || !strings.Contains(message, "bridge failure") {
+	if message := <-messages; !strings.Contains(message, "interpreter exited with code") {
 		t.Fatalf("interpreter failure = %q", message)
 	}
-	mu.Lock()
-	running := runDone != nil
-	mu.Unlock()
+	session.Lock()
+	running := session.done != nil
+	session.Unlock()
 	if running {
 		t.Fatal("failed interpreter still reports a running instance")
 	}
 }
 
 func TestJSStopWithNoRunningInterpreter(t *testing.T) {
-	isolateInterpreter(t)
+	isolateSession(t)
 	synctest.Test(t, func(t *testing.T) {
 		if result := ispxStop(nil); result != nil {
 			t.Fatalf("ispx_stop = %v, want nil", result)

@@ -1,0 +1,5 @@
+onKey KeyLeft, => {
+    waitNextFrame
+    Calf.changeXpos -110
+    Calf.say "Left!"
+}

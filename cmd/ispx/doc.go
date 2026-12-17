@@ -1,3 +1,2 @@
-// Package main builds the SPX Web interpreter without optional integrations.
-// The ai submodule provides the default local build with Builder AI support.
+// Command ispx hosts the LLGo interpreter and SPX in a reusable ispx.wasm.
 package main
