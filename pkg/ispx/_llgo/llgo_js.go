@@ -73,6 +73,9 @@ func Run(ir []byte) (int, error) {
 	if err := c.RegisterPackage(g.hostPackage()); err != nil {
 		return 2, err
 	}
+	if err := c.RegisterPackage(g.basePackage()); err != nil {
+		return 2, err
+	}
 	code, err := c.RunIR(ir)
 	if g.stopped == nil && errors.Is(err, context.Canceled) {
 		// A stop during asynchronous instantiation has no engine binding

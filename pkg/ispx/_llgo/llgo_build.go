@@ -5,6 +5,7 @@ package ispx
 import (
 	_ "embed"
 	"fmt"
+	"strings"
 
 	"github.com/goplus/spx/v4"
 	"github.com/goplus/spx/v4/internal/spxproject"
@@ -28,10 +29,17 @@ func Build(files map[string][]byte) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("ispx: build XGo: %w", err)
 	}
+	src, err = guestImports(src)
+	if err != nil {
+		return nil, err
+	}
 	c := interp.NewContext()
+	if err := registerValues(c); err != nil {
+		return nil, err
+	}
 	c.Target = interp.TargetJSWasm
 	pkg := new(scriptGame).hostPackage()
-	pkg.Source = []byte(guest + fmt.Sprintf(`
+	pkg.Source = []byte(guest + valueSource() + spriteSource() + fmt.Sprintf(`
 const (
 	KeyRight Key = %d
 	KeyLeft Key = %d
@@ -44,4 +52,42 @@ const (
 		return nil, err
 	}
 	return c.CompileIR("main.go", src)
+}
+
+//go:embed internal/guest/sprite.go
+var spriteGuest string
+
+// Keep guest constants aligned with SPX, including its unexported enum types.
+func spriteSource() string {
+	_, body, _ := strings.Cut(spriteGuest, "package spx")
+	return body + fmt.Sprintf(`
+const (
+    ThisScript StopKind = %d
+    KeyC Key = %d
+    KeyZ Key = %d
+    Next SwitchAction = %d
+    Prev SwitchAction = %d
+    Mouse SpecialObject = %d
+    Edge SpecialObject = %d
+    EdgeLeft SpecialObject = %d
+    EdgeRight SpecialObject = %d
+    EdgeTop SpecialObject = %d
+    EdgeBottom SpecialObject = %d
+    ColorEffect EffectKind = %d
+    FishEyeEffect EffectKind = %d
+    WhirlEffect EffectKind = %d
+    PixelateEffect EffectKind = %d
+    MosaicEffect EffectKind = %d
+    BrightnessEffect EffectKind = %d
+    GhostEffect EffectKind = %d
+    PenHue PenColorParam = %d
+    PenSaturation PenColorParam = %d
+    PenBrightness PenColorParam = %d
+    PenTransparency PenColorParam = %d
+)
+`, spx.ThisScript, spx.KeyC, spx.KeyZ, spx.Next, spx.Prev, spx.Mouse, spx.Edge,
+		spx.EdgeLeft, spx.EdgeRight, spx.EdgeTop, spx.EdgeBottom,
+		spx.ColorEffect, spx.FishEyeEffect, spx.WhirlEffect, spx.PixelateEffect,
+		spx.MosaicEffect, spx.BrightnessEffect, spx.GhostEffect,
+		spx.PenHue, spx.PenSaturation, spx.PenBrightness, spx.PenTransparency)
 }

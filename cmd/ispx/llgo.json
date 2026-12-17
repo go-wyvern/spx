@@ -19,6 +19,11 @@
     "pkg/ispx/llgo_host.go": "pkg/ispx/_llgo/llgo_host.go",
     "pkg/ispx/llgo_js.go": "pkg/ispx/_llgo/llgo_js.go",
     "pkg/ispx/llgo_js_test.go": "pkg/ispx/_llgo/llgo_js_test.go",
+    "pkg/ispx/llgo_events.go": "pkg/ispx/_llgo/llgo_events.go",
+    "pkg/ispx/llgo_sprite.go": "pkg/ispx/_llgo/llgo_sprite.go",
+    "pkg/ispx/llgo_values.go": "pkg/ispx/_llgo/llgo_values.go",
+    "pkg/ispx/llgo_values_build.go": "pkg/ispx/_llgo/llgo_values_build.go",
+    "pkg/ispx/llgo_values_test.go": "pkg/ispx/_llgo/llgo_values_test.go",
     "pkg/ispx/runtime_panic.go": "",
     "pkg/ispx/runtime_panic_test.go": "",
     "pkg/ispx/scratchcompat_test.go": ""

@@ -1,0 +1,58 @@
+var (
+    marker int = 1
+    items List = NewList(5)
+)
+
+@procedure
+func removeSelf() {
+    deleteThisClone
+}
+
+onTouchStart "Calf", other => {
+    if other.name != "Calf" {
+        panic("unexpected collision target")
+    }
+}
+
+onMsg "make", => {
+    setXYpos -75, 0
+    marker = 42
+    clone
+    marker = 2
+    waitNextFrame
+    ready = true
+}
+
+onCloned => {
+    if marker != 42 {
+        panic("clone lost its fields")
+    }
+    items.set 0, 9
+    marker = 7
+}
+
+onMsg "check", => {
+    if isCloned {
+        if marker != 7 || !touching("Calf") || !touching(Calf) {
+            panic("missing clone overlap")
+        }
+        changeXpos 150
+        waitNextFrame
+        if touching("Calf") {
+            panic("separated sprites still overlap")
+        }
+        say "Clone OK"
+    } else {
+        if marker != 2 || items.at(0).int != 5 {
+            panic("clone modified its parent")
+        }
+        say "Parent OK"
+    }
+}
+
+onKey KeySpace, => {
+    if isCloned {
+        removeSelf
+        panic("deleted clone resumed")
+    }
+}

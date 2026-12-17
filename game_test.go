@@ -3682,6 +3682,31 @@ func TestMonitorEvalPreservesFormatting(t *testing.T) {
 	}
 }
 
+type scriptMonitorFixture struct {
+	calls int
+	value string
+}
+
+func (s *scriptMonitorFixture) SPXMonitorValue(target, name string) string {
+	s.calls++
+	return target + "." + name + "=" + s.value
+}
+
+func TestScriptMonitorReadsCurrentScalarOnRefresh(t *testing.T) {
+	script := scriptMonitorFixture{value: "20"}
+	binding, err := bindMonitor(reflect.ValueOf(&script).Elem(), "Calf", "getVar:score", ui.MonitorAppearanceCompatible)
+	if err != nil || script.calls != 0 || binding.write != nil {
+		t.Fatalf("unexpected binding: err=%v calls=%d", err, script.calls)
+	}
+	if got := binding.read().Text; got != "Calf.score=20" {
+		t.Fatal(got)
+	}
+	script.value = "21"
+	if got := binding.read().Text; got != "Calf.score=21" || script.calls != 2 {
+		t.Fatalf("refresh read %q in %d calls", got, script.calls)
+	}
+}
+
 func TestMonitorBindingCapabilities(t *testing.T) {
 	game := monitorEvalFixture{score: 1}
 	root := reflect.ValueOf(&game).Elem()

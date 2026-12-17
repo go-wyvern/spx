@@ -13,6 +13,15 @@ import (
 // Use the same declarations to generate guest stubs and to dispatch calls.
 // Only the explicitly listed methods are visible to a script.
 func (g *scriptGame) hostPackage() interp.HostPackage {
+	pkg := g.basePackage()
+	pkg.Path = guestPath
+	g.bindSprites(&pkg)
+	g.bindEvents(&pkg)
+	return pkg
+}
+
+// Keep the original import path and signatures for saved 3.7.7 images.
+func (g *scriptGame) basePackage() interp.HostPackage {
 	return interp.HostPackage{
 		Path: "github.com/goplus/spx/v4", Name: "spx",
 		Types: map[string]reflect.Type{"Key": reflect.TypeFor[spx.Key]()},
@@ -57,22 +66,37 @@ func (g *scriptGame) hostPackage() interp.HostPackage {
 
 type scriptGame struct {
 	spx.Game
-	entry   func()
-	sprite  func(string, *spx.SpriteImpl)
-	cancel  context.CancelFunc
-	stopped chan struct{}
-	err     error
+	actors      map[*spx.SpriteImpl]*scriptSprite
+	monitor     func(string, string) string
+	messages    map[int]chan struct{}
+	nextMessage int
+	entry       func()
+	sprite      func(string, *spx.SpriteImpl)
+	cancel      context.CancelFunc
+	stopped     chan struct{}
+	err         error
 }
 
 type scriptSprite struct {
 	spx.SpriteImpl
 	*scriptGame
-	class string
+	class  string
+	source *spx.SpriteImpl
 }
 
 func (s *scriptSprite) SPXClassName() string { return s.class }
-func (s *scriptSprite) Main()                { s.sprite(s.Name(), &s.SpriteImpl) }
-func (g *scriptGame) MainEntry()             { g.entry() }
+func (s *scriptSprite) Main() {
+	s.actors[&s.SpriteImpl] = s
+	s.sprite(s.Name(), &s.SpriteImpl)
+}
+func (g *scriptGame) actorSprite(a *spx.SpriteImpl) *scriptSprite { return g.actors[a] }
+func (g *scriptGame) SPXMonitorValue(target, name string) string {
+	if g.monitor == nil {
+		return ""
+	}
+	return g.monitor(target, name)
+}
+func (g *scriptGame) MainEntry() { g.entry() }
 
 // The engine owns the registration order. It calls MainEntry and then each
 // active sprite's Main during bootstrap, before dispatching OnStart.
@@ -80,6 +104,8 @@ func (g *scriptGame) launch(names []string, entry func(), sprite func(string, *s
 	if g.stopped != nil {
 		panic("ispx: game already started")
 	}
+	g.actors = make(map[*spx.SpriteImpl]*scriptSprite)
+	g.messages = make(map[int]chan struct{})
 	g.entry, g.sprite = entry, sprite
 	g.stopped = make(chan struct{})
 	prototypes := make([]spx.Sprite, len(names))

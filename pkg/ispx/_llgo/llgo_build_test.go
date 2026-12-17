@@ -28,19 +28,23 @@ func TestLLGoBuild(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires LLGo's js/wasm toolchain")
 	}
-	files := make(map[string][]byte)
-	for _, name := range []string{"main.spx", "Calf.spx"} {
-		src, err := os.ReadFile("testdata/llgo/" + name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		files[name] = src
-	}
-	ir, err := Build(files)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.HasPrefix(ir, []byte("LLGOWM01")) {
-		t.Fatal("expected a browser image")
+	for _, project := range []string{"llgo", "llgo-events"} {
+		t.Run(project, func(t *testing.T) {
+			files := make(map[string][]byte)
+			for _, name := range []string{"main.spx", "Calf.spx"} {
+				src, err := os.ReadFile("testdata/" + project + "/" + name)
+				if err != nil {
+					t.Fatal(err)
+				}
+				files[name] = src
+			}
+			ir, err := Build(files)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.HasPrefix(ir, []byte("LLGOWM01")) {
+				t.Fatal("expected a browser image")
+			}
+		})
 	}
 }

@@ -1,0 +1,10 @@
+var ready bool
+
+onStart => {
+    broadcastAndWait "make"
+    if !ready {
+        panic("broadcast returned before receiver finished")
+    }
+    waitNextFrame
+    broadcast "check"
+}
