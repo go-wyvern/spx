@@ -19,6 +19,7 @@ package spx
 import (
 	"context"
 	"fmt"
+	"runtime"
 
 	"github.com/goplus/spbase/mathf"
 	"github.com/goplus/spx/v4/internal/core/clock"
@@ -126,12 +127,20 @@ func (p *Game) dispatchShapeUpdates() {
 	delta := clock.DeltaTime()
 	generation := p.lifecycle.generation()
 	var tasks []coroutine.Task
+	// A recording or replay uses thread IDs in deterministic random seeds.
+	skipIdle := runtime.GOOS == "js" && p.currentInputSession() == nil &&
+		currentGame() == p && p.lifecycle.isCurrent(generation)
 	// Task collection cannot run user code, so the live list is stable here.
 	for _, shape := range p.scene.all() {
 		switch updater := shape.(type) {
 		case bubbleShape:
 			// Bubble visuals are committed at frame end.
 		case interface{ onUpdate(float64) }:
+			// A preceding task can change another monitor before its turn.
+			// Never preflight a monitor across such a callback.
+			if m, ok := updater.(*Monitor); skipIdle && ok && len(tasks) == 0 && m.advanceIdle(delta) {
+				continue
+			}
 			tasks = append(tasks, coroutine.Task{
 				Owner: p,
 				Run: func(coroutine.Thread) {

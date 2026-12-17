@@ -43,6 +43,17 @@ func (p *Scheduler) WaitNextFrameFor(me Thread) {
 
 // YieldLoopFor yields until the next eligible script round.
 func (p *Scheduler) YieldLoopFor(me Thread) {
+	// Defer the escaping waitJob allocation until a handoff is necessary.
+	if inlineLoopRounds {
+		p.requireCurrent(me)
+		p.requireCanWait()
+		p.schedulerMu.Lock()
+		resume := p.continueLoopLocked(me, clock.Frame())
+		p.schedulerMu.Unlock()
+		if resume {
+			return
+		}
+	}
 	p.yieldAtFrame(me, waitLoop)
 }
 
@@ -58,6 +69,32 @@ func (p *Scheduler) RequestRedraw() {
 
 func (p *Scheduler) yieldAtFrame(me Thread, kind waitKind) {
 	p.enqueueAndYield(&waitJob{thread: me, kind: kind, frame: clock.Frame()})
+}
+
+// continueLoopLocked admits the next round without handing the permit back
+// to Update when it would immediately select the same script. While Update
+// is parked, schedulerMu also protects this inspection of its round jobs.
+func (p *Scheduler) continueLoopLocked(me Thread, frame int64) bool {
+	state := p.waitingUpdate
+	if state == nil || state.frame != frame || p.redrawFrame.Load() == frame ||
+		p.selectedThread != me || len(p.pendingExecution) != 1 ||
+		p.waitBatch.active || p.currentJobs.len() != 0 || p.roundJobs.len() != 0 || len(p.mainCalls) != 0 ||
+		me.stopAtNextYield.Load() || me.canceled() || p.admissionClosed() || p.pendingSetups.Load() != 0 {
+		return false
+	}
+	// The first yield must publish completion and wake any joiners.
+	// An admitted thread completes its first slice under schedulerMu.
+	if !me.firstSlice.closed {
+		return false
+	}
+	p.threadsMu.Lock()
+	workers := p.workerCount
+	p.threadsMu.Unlock()
+	if workers != 0 || !time.Now().Before(state.workDeadline) {
+		return false
+	}
+	p.scriptRound.Add(1)
+	return true
 }
 
 // Admit a new round only after all runnable scripts have yielded.

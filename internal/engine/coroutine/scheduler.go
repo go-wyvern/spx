@@ -27,6 +27,9 @@ import (
 	"github.com/visualfc/gid"
 )
 
+// A round trip to Update requires suspending and rewinding Wasm stacks.
+const inlineLoopRounds = runtime.GOOS == "js" && runtime.GOARCH == "wasm"
+
 var (
 	// ErrNotCurrent signals a yield without execution ownership.
 	ErrNotCurrent = errors.New("can not yield a non-running thread")
@@ -82,6 +85,7 @@ type Scheduler struct {
 	currentJobs    waitQueue
 	deferredJobs   waitQueue
 	roundJobs      waitQueue
+	waitingUpdate  *updateState // Under schedulerMu, only while Update is parked on schedulerCond.
 	redrawFrame    atomic.Int64
 	scriptRound    atomic.Uint64
 

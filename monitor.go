@@ -55,6 +55,7 @@ type Monitor struct {
 	visible     bool
 	panel       monitorPanel
 	isDirty     bool
+	panelHidden bool // Last visibility actually applied to the panel.
 	updateTimer float64
 	evaluating  bool
 	refresh     uint64
@@ -185,6 +186,22 @@ func (p *Monitor) ChangeSize(dSize float64) {
 	p.isDirty = true
 }
 
+// advanceIdle skips dispatch only if no user code or UI change is due.
+func (p *Monitor) advanceIdle(delta float64) bool {
+	if p.isDirty || p.evaluating || (p.visible && p.updateInput != nil) {
+		return false
+	}
+	next := p.updateTimer + delta
+	if next >= monitorUpdateIntervalS {
+		if p.visible || !p.panelHidden {
+			return false
+		}
+		next = 0
+	}
+	p.updateTimer = next
+	return true
+}
+
 func (p *Monitor) onUpdate(delta float64) {
 	if p.visible && p.updateInput != nil && p.updateInput() {
 		p.isDirty = true
@@ -224,6 +241,7 @@ func (p *Monitor) onUpdate(delta float64) {
 		}
 	}
 	p.panel.SetVisible(visible)
+	p.panelHidden = !visible
 	p.isDirty = false
 }
 

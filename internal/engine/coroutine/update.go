@@ -128,7 +128,13 @@ func (p *Scheduler) nextUpdateAction(state *updateState, stats *UpdateStats) (up
 		return updateMainThreadCall, pending
 	}
 	if p.hasPendingExecutionLocked() {
+		if inlineLoopRounds {
+			p.waitingUpdate = state
+		}
 		p.schedulerCond.Wait()
+		if inlineLoopRounds {
+			p.waitingUpdate = nil
+		}
 		stats.WaitTime += elapsedMillis(start)
 		return updateRetry, nil
 	}
