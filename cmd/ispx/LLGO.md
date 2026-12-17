@@ -1,81 +1,105 @@
-# Running SPX with LLGo in a browser
+# LLGo 同实例脚本执行计划
 
-## How it works
+## 3.7.11 过渡版
 
-1. [ispx.Build(files)](../../pkg/ispx/ispx.go) translates project sources
-   to Go with XGo. The generated code imports the real SPX package.
-   LLGo's `interp.Context.CompileIR` builds an optimized browser image
-   containing the game, SPX and the [startup code](../../pkg/ispx/ispx_js.go).
-   The returned bytes can be saved directly as `game.llgo`.
-2. In normal Web mode, [GameRunner](web/game.js) calls
-   `const {done} = await Go.runIR(bytes)`. The image contains Wasm and
-   its JavaScript factory. The game and SPX share one instance, including
-   Go values, methods and callbacks. Godot runs in its own `engine.wasm`.
-3. The linked image registers the browser lifecycle functions.
-   `ispx_build` supplies project JSON, `ispx_start` invokes the game entry
-   and `ispx_stop` requests a reset. A stopped game can restart. When
-   switching images the runner calls `ispx_dispose` and awaits `done`
-   before installing the next image.
+一份通用的 `ispx.wasm` 内包含 SPX 和 LLGo 的 `interp` 包。网页使用标准
+Go 加载器，调用 `ispx_build`、`ispx_start` 和 `ispx_stop`。Godot 仍由
+独立的 `engine.wasm` 提供。更换项目只更换游戏数据。
 
-Recompile images built for the older two-instance runtime. Normal Web
-exports no longer load a separate `ispx.wasm` or call Go's `ispx.Run(ir)`.
-The worker, minigame and miniprogram targets still need their own compatible
-runtime. The commands below cover normal Web mode.
+`cmd/ispx` 子模块使用 Go 1.27 构建宿主，创建并注入 LLGo 上下文。
+`pkg/ispx` 只使用 `CompileIR`、`RunIR` 两个执行接口，管理 XGo 转换、
+项目文件、资源和生命周期。SPX 主模块和非 ispx 目录跟随上游 dev。
+主模块的依赖清单仍列出 ixgo，Web 宿主的实际依赖中没有 ixgo。
 
-**Only run trusted games.** The browser executes the embedded JavaScript
-factory with the page's privileges. The hash verifies integrity, and the
-publisher must be trusted separately. Use HTTPS or localhost for Web Crypto
-and a content security policy that permits the factory and Wasm to run.
+当前宿主可以加载和报告错误，尚不能运行游戏。已确认有以下缺口。
 
-## Build and export
+- 浏览器里的 XGo 前端需要能在内存中查询包和类型。桌面默认导入器依赖本机 Go 工具。
+  现有 LLGo 上下文缺少这个能力，且 [浏览器编译路径](https://github.com/go-wyvern/llgo/blob/07c16eb1405c251550f66d46b30efdd0cafcdc7a/interp/no_builder.go)
+  返回 `ErrUnsupported`。
+- 旧版 `LLGOWM01` 内含可执行 Wasm 和 JS 工厂。[原 RunIR](https://github.com/go-wyvern/llgo/blob/07c16eb1405c251550f66d46b30efdd0cafcdc7a/interp/run.js)
+  会实例化另一个模块。过渡版明确拒绝此格式。旧 AOT 游戏需在新后端完成后重新编译。
+- 原生入口 `cmd/ispxnative` 依赖 `Init(nil)` 提供默认解释器。恢复 dev 后，根模块未链接
+  LLGo 原生后端。原生解释运行会报告初始化错误。现有独立进程 JIT 也无法直接复用
+  Godot 注入宿主的对象和回调。AI profile 尚未接入。
 
-Use Go 1.27 with cgo, LLVM, Emscripten and LLGo's Binaryen. The two Go
-modules pin the LLGo fork and its runtime. If you set `LLGO_ROOT`, point
-it to the matching checkout. External modules importing `pkg/ispx` need
-the same replacements as [cmd/ispx/go.mod](go.mod).
+## 目标 API 和职责
 
-Install from the SPX repository with `bash cmd/spx/install.sh --web`.
-This installs the native `ispx-build` command and Web loader. Use the
-matching SPX Web engine and scene pack. For a project outside a Go
-module, keep the SPX checkout that built the compiler available.
-
-- `spx runweb` and `spx exportweb` use a project-root `game.llgo` if
-  present. A release project only needs this file and `assets/`.
-- For source development, leave `game.llgo` out of the project root.
-  The exporter compiles a fresh image in its staging area with
-  `ispx-build`. Only the image and assets go into `game.zip`.
-- `spx buildweb` explicitly compiles the source to
-  `project/.builds/web/game.llgo`. Copy the resulting file to the
-  release project root to use it as a prebuilt image.
-
-## Try the event example
-
-Set `SITE` to a copy of a normal Web export and run from the SPX
-repository root.
-
-```sh
-bundle=$(mktemp -d)
-bash cmd/ispx/build.sh
-cp cmd/ispx/web/* cmd/ispx/go.wasm.exec.js "$SITE/"
-go -C cmd/ispx build -o "$bundle/ispx-build" .
-"$bundle/ispx-build" -o "$bundle/game.llgo" pkg/ispx/testdata/llgo-events
-cp -R tutorial/00-Hello/assets "$bundle/"
-(cd "$bundle" && zip -qr game.zip game.llgo assets)
-cp "$bundle/game.zip" "$SITE/game.zip"
+```go
+// 开发时，在宿主内编译源码。返回的二进制数据可以直接保存。
+ir, err := ispx.Build(files)
+if err != nil {
+    return 1, err
+}
+return ispx.Run(ir)
 ```
 
-Serve the site with `Cross-Origin-Opener-Policy: same-origin` and
-`Cross-Origin-Embedder-Policy: require-corp`. Click **Start**. The
-[event example](../../pkg/ispx/testdata/llgo-events) exercises broadcast,
-frame waits, collision checks and cloning. Press Space to remove the
-clone. The parent should display “Parent OK”.
-
-## Checks
-
-```sh
-go test ./pkg/ispx/... ./cmd/spx/internal/command ./cmd/spx/internal/pack
-GOOS=js GOARCH=wasm go test \
-  -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" ./pkg/ispx
-python3 cmd/ispx/build_test.py
-node --test cmd/ispx/tests/*.test.cjs
+```go
+// 发布时，直接传入保存的脚本 IR。
+return ispx.Run(ir)
 ```
+
+现有 JS 接口继续用 `BuildFS` 准备项目和资源，`Run()` 启动已准备的项目。
+根目录已有 `game.llgo` 时应跳过编译。IR 只包含脚本指令、常量、类型、
+宿主符号引用和调试位置。资源继续由现有项目流程提供。
+
+LLGo 提供通用执行器、包元数据、链接、类型、反射和回调。SPX 只声明允许导入的包，
+无需为每个精灵方法、事件或具体游戏编写代理。LLGo 仓库里的测试使用通用 Go 包。
+
+## 3.8 实施顺序和验收
+
+### 3.8.1 在同一个 Wasm 实例中编译和重放
+
+- 在 LLGo 的 `interp` 下增加可移植的解释后端。建议第一版从 Go 的类型检查和 SSA
+  生成可序列化的寄存器字节码，使用纯 Go 执行。先支持常量、整数、条件、循环和函数。
+  这是新的脚本 IR 格式。原生 LLVM JIT 与原来的 Wasm 镜像保留各自用途。
+- 从 `Context.CompileIR` 和 `Context.RunIR` 分派，复用现有调用签名。为脚本 IR
+  指定独立标识和版本。检查长度、操作码、跳转边界、寄存器和常量索引，拒绝损坏或不兼容输入。
+- 验收时在浏览器里编译一个计算结果为 42 的 Go 程序。保存 IR，删掉源码，再在同一宿主
+  执行两次，每次全局变量重新初始化。另将桌面编译的同一目标 IR 交给浏览器重放。
+  监测宿主启动之后的 Wasm 实例化和动态 JS 执行，次数都必须为零。
+- 同期先验证最难的类型问题。用一个独立 Go 包测试脚本命名结构体嵌入宿主类型后，
+  宿主能否通过接口调用脚本方法，并用反射读取类型名、字段和创建副本。
+  分别验证标准 Go/js 和 LLGo/js，评估独立的 reflectx 组件。若不满足，优先补运行时。
+
+### 3.8.2 自动导入和链接宿主包
+
+- LLGo 在宿主构建时按允许列表收集导出类型信息、常量、函数、变量和方法，并保留实际符号。
+  运行时提供 `go/types.Importer` 或等效接口，供 XGo 和 LLGo 使用同一份类型信息。
+- IR 引用包路径和符号，加载时验证签名、目标字长及宿主接口版本。禁止序列化堆地址。
+  默认拒绝未允许的包，尤其是浏览器 JS 和网络访问。
+- 验收时关闭网络且移除本机 Go 工具依赖，脚本通过普通 import 调用宿主函数、指针方法和
+  提升方法。新增方法只需重建宿主。缺包或签名变更在执行前给出定位错误。
+
+### 3.8.3 对象、动态类型和反射
+
+- 补齐命名类型、递归字段、嵌入、方法集、接口断言、指针身份和闭包。
+  验证宿主持有脚本对象期间的 GC 存活，反射创建的新对象要有正确的方法和字段。
+- 验收时宿主和脚本双向修改同一对象，反射克隆后字段独立。
+  在 SPX 侧直接使用原有 `SpriteImpl`、克隆、碰撞和 monitor 逻辑。
+  此阶段同时量测宿主调用、分配和循环成本，为性能优化保留基线。
+
+### 3.8.4 持久回调、挂起和停止
+
+- 在 LLGo 中保存回调所需的帧、局部变量和闭包。支持宿主返回后再次调用、
+  挂起与恢复、嵌套广播、取消、defer、panic 和 recover。
+- 用通用调度器用例覆盖多帧等待、停止正在等待的项目、取消订阅和异常源位置。
+  重启及切换项目后，旧项目回调不能再触发，重复运行不能持续积累资源。
+
+### 3.8.5 切换 ispx 并完成平台回归
+
+- 接入 LLGo 的同实例目标，移除过渡检查。优先保持 `dev` 的标准 Wasm 加载方式。
+  另验收 LLGo 自身编译宿主时与标准加载器的兼容性。原生端需解决默认上下文
+  的链接和模块依赖，再恢复 `Init(nil)`。如需调整根模块依赖，单独列出最小变更。
+- 验收顺序为 `00-Hello`、`pkg/ispx/testdata/llgo-events`、`02-Dragon`、
+  `30746682`。同一份 ispx.wasm 分别运行源码和仅含 IR 的项目。核对启动、停止、
+  重启、换项目、跨帧事件、资源加载和异常回报。单独跑原生桥、AI、Worker、
+  小游戏和小程序测试，普通 Web 通过不能代替其他平台验收。
+
+### 3.8.6 性能验收
+
+- 在同一浏览器、渲染器、项目和输入回放下测试。只在测试副本将 maxFPS 设为 90，
+  保持沙水场景脚本不变。区分编译、读取 IR、首帧和稳定运行耗时。
+- 同时记录引擎刷新、脚本实际更新、画笔提交及帧间隔。至少三轮，每轮预热后采样
+  30 秒，报告平均 FPS、最低一秒 FPS、P95 帧间隔和超过 50 ms 的卡顿次数。
+  目标是沙水混合时实际更新稳定达到 60 FPS。按剖析结果优化 LLGo 的指令执行、
+  分配、调用和调度，不在编译器中识别游戏名或改写特定脚本。

@@ -1,12 +1,25 @@
-# SPX Web compiler
+# SPX Web interpreter
 
-[Build and run a game with LLGo](LLGO.md) from the SPX repository root.
-`ispx-build` compiles project sources and the SPX runtime into one
-`game.llgo` image. The normal Web runner loads that image with
-`Go.runIR` and loads the Godot engine separately.
+Run `bash cmd/ispx/build.sh --base` from the SPX repository root to
+build `cmd/ispx/ispx.wasm`. The base profile is the default. This module
+uses Go 1.27 and the LLGo interpreter pinned in [go.mod](go.mod).
+The host uses the standard Go WebAssembly loader supplied by SPX.
 
-The optional AI profile is unavailable with this runtime. The `ai`
-submodule retains the Builder dependency metadata and JavaScript transport.
+**This is a transitional host.** It loads in the browser and registers
+the usual SPX entry points. Running games requires LLGo support for
+in-memory package imports and script execution in the host instance.
+Standalone WebAssembly images from earlier experiments are rejected.
+The optional Builder AI profile is unavailable.
 
-Run the loader and Web runner tests with `python3 cmd/ispx/build_test.py`
-and `node --test cmd/ispx/tests/*.test.cjs`.
+See [the LLGo integration plan](LLGO.md) for the boundaries, current
+limitations and acceptance tests.
+
+From the SPX repository root, run the host checks with
+
+```sh
+python3 cmd/ispx/build_test.py
+node --test cmd/ispx/tests/*.test.cjs
+go test ./pkg/ispx/...
+GOOS=js GOARCH=wasm go test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" ./pkg/ispx
+(cd cmd/ispx && GOOS=js GOARCH=wasm go test -exec="$(go env GOROOT)/lib/wasm/go_js_wasm_exec" .)
+```

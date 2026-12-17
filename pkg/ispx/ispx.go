@@ -1,5 +1,3 @@
-//go:build !js
-
 /*
  * Copyright (c) 2021 The XGo Authors (xgo.dev). All rights reserved.
  *
@@ -16,33 +14,186 @@
  * limitations under the License.
  */
 
-// Package ispx compiles a game and its SPX runtime into one browser image.
+// Package ispx runs SPX projects with an interpreter supplied by the host.
 package ispx
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
+	"go/types"
+	"io/fs"
+	"runtime"
+	"sync"
 
+	spxfs "github.com/goplus/spx/v4/fs"
+	"github.com/goplus/spx/v4/internal/engine"
 	"github.com/goplus/spx/v4/internal/spxproject"
 	"github.com/goplus/spx/v4/pkg/ispx/internal/memfs"
 	"github.com/goplus/xgo/x/build"
-	"github.com/xgo-dev/llgo/interp"
 )
+
+// Interpreter is the subset of LLGo's *interp.Context used by ispx.
+// The executable owns the context and its toolchain dependency.
+type Interpreter interface {
+	CompileIR(filename string, source []byte) ([]byte, error)
+	RunIR(ir []byte) (int, error)
+}
+
+var session struct {
+	sync.Mutex
+	ctx  Interpreter
+	ir   []byte
+	done chan struct{}
+}
 
 func init() {
 	p := spxproject.New()
 	build.RegisterClassFileType(p.Ext, p.Class, p.Works, p.PkgPaths...)
 }
 
-// Build compiles SPX project sources into a reusable LLGo browser image.
-// Run this on a development machine from a module that resolves SPX.
+// ConfigureFilesystemRoots installs the native launcher's project and asset roots.
+func ConfigureFilesystemRoots(projectDir, assetDir string) error {
+	session.Lock()
+	defer session.Unlock()
+	if session.ctx != nil {
+		return errors.New("ispx: filesystem roots must be configured before Init")
+	}
+	return engine.SetFilesystemRoots(projectDir, assetDir)
+}
+
+// Init attaches the host's LLGo interpreter once.
+func Init(ctx Interpreter) error {
+	session.Lock()
+	defer session.Unlock()
+	if session.ctx != nil {
+		return errors.New("ispx: already initialized")
+	}
+	if ctx == nil {
+		return errors.New("ispx: this host has no LLGo interpreter")
+	}
+	session.ctx = ctx
+	return nil
+}
+
+// Build compiles project source files to an image owned by the caller.
 func Build(files map[string][]byte) ([]byte, error) {
-	src, err := build.Default().BuildFSDir(parserFS{memfs.FS(files)}, ".")
+	session.Lock()
+	defer session.Unlock()
+	return compile(memfs.FS(files))
+}
+
+func compile(fsys fs.FS) ([]byte, error) {
+	if session.ctx == nil {
+		return nil, errors.New("ispx: not initialized")
+	}
+	if session.done != nil {
+		return nil, errors.New("ispx: already running")
+	}
+	// In the browser, XGo must resolve imports from the interpreter's
+	// package metadata. The desktop importer shells out to the Go tool.
+	var builder *build.Context
+	if imp, ok := session.ctx.(types.Importer); ok {
+		builder = build.NewContext(imp, nil)
+	} else if runtime.GOOS == "js" {
+		return nil, errors.New("ispx: LLGo browser compilation is unavailable (missing in-memory package importer)")
+	} else {
+		builder = build.Default()
+	}
+	src, err := builder.BuildFSDir(parserFS{fsys}, ".")
 	if err != nil {
 		return nil, fmt.Errorf("ispx: build XGo: %w", err)
 	}
-	c := interp.NewContext()
-	c.Target = interp.TargetJSWasm
-	c.OptimizeWasm = true
-	c.Bootstrap = "github.com/goplus/spx/v4/pkg/ispx"
-	return c.CompileIR("main.go", src)
+	return session.ctx.CompileIR("main.go", src)
+}
+
+// BuildFS prepares a project for Run. A saved image bypasses the frontend.
+// Retain the supplied filesystem for lazy loads only after preparation succeeds.
+func BuildFS(fsys fs.FS) error {
+	session.Lock()
+	defer session.Unlock()
+	if session.ctx == nil {
+		return errors.New("ispx: not initialized")
+	}
+	if session.done != nil {
+		return errors.New("ispx: already running")
+	}
+	ir, err := fs.ReadFile(fsys, "game.llgo")
+	if errors.Is(err, fs.ErrNotExist) {
+		ir, err = compile(fsys)
+	}
+	if err != nil {
+		return err
+	}
+	if err := checkImage(ir); err != nil {
+		return err
+	}
+	spxfs.RegisterSchema("", func(path string) (spxfs.Dir, error) {
+		return newResourceDir(fsys, path), nil
+	})
+	session.ir = ir
+	return nil
+}
+
+func checkImage(ir []byte) error {
+	if len(ir) == 0 {
+		return errors.New("ispx: empty game.llgo")
+	}
+	// The legacy browser format embeds a Wasm module. Its RunIR path
+	// instantiates another runtime and must never be used by this host.
+	if bytes.HasPrefix(ir, []byte("LLGOWM01")) {
+		return errors.New("ispx: game.llgo contains a standalone Wasm module; LLGo in-process IR is required")
+	}
+	return nil
+}
+
+// Run executes a supplied image or the last project prepared by BuildFS.
+func Run(images ...[]byte) (int, error) {
+	session.Lock()
+	if session.done != nil {
+		session.Unlock()
+		return 2, errors.New("ispx: already running")
+	}
+	ctx, ir := session.ctx, session.ir
+	switch len(images) {
+	case 0:
+		if ir == nil {
+			session.Unlock()
+			return 2, errors.New("ispx: project not ready")
+		}
+	case 1:
+		ir = images[0]
+	default:
+		session.Unlock()
+		return 2, errors.New("ispx: expected at most one image")
+	}
+	if ctx == nil {
+		session.Unlock()
+		return 2, errors.New("ispx: not initialized")
+	}
+	if err := checkImage(ir); err != nil {
+		session.Unlock()
+		return 2, err
+	}
+	session.done = make(chan struct{})
+	session.Unlock()
+	defer func() {
+		session.Lock()
+		close(session.done)
+		session.done = nil
+		session.Unlock()
+	}()
+	return ctx.RunIR(ir)
+}
+
+// Shutdown requests SPX teardown and waits for the game entry to return.
+func Shutdown() error {
+	session.Lock()
+	done := session.done
+	session.Unlock()
+	if done != nil {
+		engine.RequestExit(0)
+		<-done
+	}
+	return nil
 }

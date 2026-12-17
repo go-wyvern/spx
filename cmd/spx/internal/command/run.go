@@ -261,13 +261,9 @@ func (cmd *CmdTool) installRepoWebRuntime(mode string) error {
 
 func (cmd *CmdTool) hasInstalledWebRuntimeAssets(mode string) bool {
 	requiredPaths := []string{
-		filepath.Join(cmd.GoBinPath, "ispx", "go.wasm.exec.js"),
+		filepath.Join(cmd.GoBinPath, "ispx"),
+		filepath.Join(cmd.GoBinPath, "ispx.wasm"),
 		filepath.Join(cmd.GoBinPath, "gdspxrt"+cmd.Version+"_web"+mode),
-	}
-	if mode != webNormalMode {
-		requiredPaths = append(requiredPaths, filepath.Join(cmd.GoBinPath, "ispx.wasm"))
-	} else if !util.IsFileExist(filepath.Join(cmd.TargetDir, "game.llgo")) {
-		requiredPaths = append(requiredPaths, cmd.webCompilerPath())
 	}
 	for _, requiredPath := range requiredPaths {
 		if !util.IsFileExist(requiredPath) {

@@ -67,7 +67,7 @@ var commandSpecs = []commandSpec{
 	{name: "runnative", group: "Development & Building", summary: "Run with the native PC runtime", setup: projectSetup, build: dllBuild, runtime: true, run: (*CmdTool).executeRunNative},
 	{name: "editor", group: "Development & Building", summary: "Open the project in editor mode", setup: projectSetup, build: dllBuild, run: (*CmdTool).executeEditor},
 	{name: "rune", group: "Development & Building", summary: "Run with engine after importing assets", setup: projectSetup, build: dllBuild, run: (*CmdTool).executeRune},
-	{name: "buildweb", group: "Web Development", summary: "Compile game.llgo for the web", setup: webExportSetup, build: wasmBuild},
+	{name: "buildweb", group: "Web Development", summary: "Build for WebAssembly (WASM)", setup: projectSetup, build: wasmBuild},
 	{name: "runweb", group: "Web Development", summary: "Launch the web server", setup: webExportSetup, runtime: true, run: (*CmdTool).RunWeb},
 	{name: "runwebworker", group: "Web Development", summary: "Run with a web worker", setup: webExportSetup, runtime: true, run: (*CmdTool).RunWebWorker},
 	{name: "exportweb", group: "Web Development", summary: "Export the web package", setup: webExportSetup, run: (*CmdTool).ExportWeb},
@@ -135,13 +135,7 @@ func (cmd *CmdTool) prepareCommand(spec commandSpec, fsRelDir, dstRelDir string)
 		return fmt.Errorf("command %q has an invalid setup", spec.name)
 	}
 	if err := cmd.CheckEnv(); err != nil {
-		// Release projects can omit their source files.
-		if spec.name != "exportweb" && spec.name != "runweb" {
-			return err
-		}
-		if _, statErr := os.Lstat(filepath.Join(cmd.TargetDir, "game.llgo")); statErr != nil {
-			return err
-		}
+		return err
 	}
 	// Work around goplus/spx#619.
 	os.Setenv("GODEBUG", "asyncpreemptoff=1")

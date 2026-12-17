@@ -1,4 +1,2 @@
-//go:build !js
-
-// Command ispx builds a standalone game.llgo with the game and its SPX runtime.
+// Command ispx hosts the LLGo interpreter and SPX in a reusable ispx.wasm.
 package main

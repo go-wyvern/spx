@@ -1,42 +1,97 @@
-//go:build !js
-
 package ispx
 
 import (
-	"bytes"
-	"os"
+	"errors"
+	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/goplus/spx/v4/pkg/ispx/internal/memfs"
 )
 
-func TestLLGoInvalidScript(t *testing.T) {
-	ir, err := Build(map[string][]byte{"main.spx": []byte("onStart => {")})
-	if ir != nil || err == nil || !strings.Contains(err.Error(), "build XGo") {
+type testInterpreter struct {
+	source string
+	run    func([]byte) (int, error)
+}
+
+func (c *testInterpreter) CompileIR(name string, src []byte) ([]byte, error) {
+	if name != "main.go" {
+		return nil, errors.New("expected main.go")
+	}
+	c.source = string(src)
+	return []byte("compiled IR"), nil
+}
+
+func (c *testInterpreter) RunIR(ir []byte) (int, error) {
+	return c.run(ir)
+}
+
+func isolateSession(t *testing.T) {
+	t.Helper()
+	t.Cleanup(func() {
+		session.Lock()
+		defer session.Unlock()
+		session.ctx, session.ir, session.done = nil, nil, nil
+	})
+}
+
+func TestBuildSource(t *testing.T) {
+	if runtime.GOOS == "js" {
+		t.Skip("the default XGo importer requires the desktop Go tool")
+	}
+	isolateSession(t)
+	ctx := &testInterpreter{}
+	if err := Init(ctx); err != nil {
+		t.Fatal(err)
+	}
+	ir, err := Build(map[string][]byte{"main.xgo": []byte("println 42")})
+	if err != nil || string(ir) != "compiled IR" || !strings.Contains(ctx.source, "func main()") {
+		t.Fatalf("Build() = %q, %v; source %q", ir, err, ctx.source)
+	}
+	if ir, err := Build(map[string][]byte{"main.spx": []byte("onStart => {")}); ir != nil || err == nil || !strings.Contains(err.Error(), "build XGo") {
 		t.Fatalf("invalid script produced %d bytes, err = %v", len(ir), err)
 	}
 }
 
-func TestLLGoBuild(t *testing.T) {
-	if testing.Short() {
-		t.Skip("requires LLGo's js/wasm toolchain")
+func TestRunSavedImage(t *testing.T) {
+	isolateSession(t)
+	var calls int
+	ctx := &testInterpreter{run: func(ir []byte) (int, error) {
+		calls++
+		if _, err := Run(); err == nil {
+			t.Fatal("concurrent Run accepted")
+		}
+		if err := BuildFS(nil); err == nil {
+			t.Fatal("rebuild while running")
+		}
+		if string(ir) != "saved IR" {
+			t.Fatalf("RunIR got %q", ir)
+		}
+		return 7, nil
+	}}
+	if err := Init(ctx); err != nil {
+		t.Fatal(err)
 	}
-	for _, project := range []string{"llgo", "llgo-events"} {
-		t.Run(project, func(t *testing.T) {
-			files := make(map[string][]byte)
-			for _, name := range []string{"main.spx", "Calf.spx"} {
-				src, err := os.ReadFile("testdata/" + project + "/" + name)
-				if err != nil {
-					t.Fatal(err)
-				}
-				files[name] = src
-			}
-			ir, err := Build(files)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !bytes.HasPrefix(ir, []byte("LLGOWM01")) {
-				t.Fatal("expected a browser image")
-			}
-		})
+	if err := Init(ctx); err == nil {
+		t.Fatal("second Init succeeded")
+	}
+	if err := BuildFS(memfs.FS{"game.llgo": []byte("saved IR"), "main.xgo": []byte("invalid go !")}); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range [][]byte{nil, []byte("LLGOWM01unsafe")} {
+		if err := BuildFS(memfs.FS{"game.llgo": bad}); err == nil {
+			t.Fatal("accepted invalid project image")
+		}
+		if _, err := Run(bad); err == nil {
+			t.Fatal("accepted invalid direct image")
+		}
+	}
+	for _, args := range [][][]byte{nil, {[]byte("saved IR")}, nil} {
+		if code, err := Run(args...); code != 7 || err != nil {
+			t.Fatalf("Run() = %d, %v", code, err)
+		}
+	}
+	if calls != 3 || ctx.source != "" {
+		t.Fatalf("calls = %d, source = %q", calls, ctx.source)
 	}
 }

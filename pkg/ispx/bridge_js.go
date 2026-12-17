@@ -25,6 +25,7 @@ import (
 
 	"github.com/goplus/spx/v4"
 	spxlog "github.com/goplus/spx/v4/internal/base/log"
+	"github.com/goplus/spx/v4/pkg/ispx/internal/memfs"
 )
 
 // JavaScript built-in types.
@@ -39,17 +40,11 @@ func init() {
 	registerJSFunc("ispx_build", ispxBuild)
 	registerJSFunc("ispx_start", ispxStart)
 	registerJSFunc("ispx_stop", ispxStop)
-	registerJSFunc("ispx_dispose", func(_ []js.Value) any {
-		if err := disposeProject(); err != nil {
-			return err
-		}
-		return nil
-	})
 	registerJSFunc("ispx_input_recording_finish", ispxInputRecordingFinish)
 	registerJSFunc("ispx_input_session_status", ispxInputSessionStatus)
 }
 
-// ispxBuild receives the project configuration from JavaScript.
+// ispxBuild prepares source files or a saved image for the next start.
 func ispxBuild(args []js.Value) any {
 	if len(args) == 0 {
 		return errors.New("missing files argument")
@@ -65,13 +60,14 @@ func ispxBuild(args []js.Value) any {
 		return fmt.Errorf("failed to convert files: %w", err)
 	}
 
-	if err := prepareProject(files); err != nil {
+	if err := BuildFS(memfs.FS(files)); err != nil {
 		return fmt.Errorf("failed to build: %w", err)
 	}
 	return nil
 }
 
-// ispxStart runs the linked game entry outside the JS callback.
+// ispxStart starts the interpreter asynchronously. It calls [Run] in a
+// goroutine and reports any errors to JavaScript via [reportRuntimeError].
 func ispxStart(args []js.Value) any {
 	preparation, err := prepareInputSessionFromJS(args)
 	if err != nil {
@@ -81,7 +77,7 @@ func ispxStart(args []js.Value) any {
 		defer preparation.Cancel()
 		defer reportRuntimePanic("interpreter")
 
-		exitCode, err := runProject()
+		exitCode, err := Run()
 		if err != nil {
 			reportRuntimeError(fmt.Errorf("interpreter exited with code %d: %w", exitCode, err))
 		}
@@ -89,7 +85,7 @@ func ispxStart(args []js.Value) any {
 	return nil
 }
 
-// ispxStop stops the game asynchronously. It calls [Shutdown] in a
+// ispxStop stops the interpreter asynchronously. It calls [Shutdown] in a
 // goroutine to avoid blocking the JavaScript main thread.
 func ispxStop(_ []js.Value) any {
 	go func() {

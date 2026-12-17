@@ -32,7 +32,6 @@ class GameRunner {
         this.miniprogramMode = EnginePackMode == "miniprogram"
         this.normalMode = !this.workerMode && !this.minigameMode && !this.miniprogramMode
         this.go = null
-        this.image = null
 
         profiler.enabled = this.useProfiler;
 
@@ -194,7 +193,7 @@ class GameRunner {
         }
 
         const engineReady = profiler.profile('loadEngineWasm', () => this.loadEngineWasm());
-        const logicReady = this.miniprogramMode && !this.go
+        const logicReady = !this.workerMode && !this.minigameMode && !this.go
             ? this.fetchAsset(this.wasmURL('ispx.wasm')) : null;
         const packReady = this.fetchAsset(this.assetURLs[this.packName]).then(response => response.arrayBuffer());
         // Handle early rejections until these downloads are awaited.
@@ -275,7 +274,7 @@ class GameRunner {
             godotSdk.set_engine(engine);
         } else if (this.workerMode) {
             return;
-        } else if (this.miniprogramMode) {
+        } else {
             await this.startLogicWasm(logicReady);
         }
         self.initExtensionWasm = function () { }
@@ -292,11 +291,6 @@ class GameRunner {
     }
 
     async initGame(files) {
-        if (this.normalMode && this.gameLifecycle && !this.gameLifecycle.completed) {
-            throw new Error('Stop the current game before loading another project')
-        }
-        // Do not start changing assets until the previous program has returned.
-        if (this.image) await this.disposeImage()
         await profiler.profile('updateEngineFiles', () => this.updateEngineFiles(files));
         await profiler.profile('buildGame', () => this.buildGame(files));
     }
@@ -308,7 +302,7 @@ class GameRunner {
         /** @type {FilesMeta} */
         const nextMeta = Object.create(null);
         for (const [path, { lastModified, content }] of Object.entries(files)) {
-            // ZIP archives may include directory entries.
+            // Only ispx needs the project image.
             if (path.endsWith('/') || path === 'game.llgo') {
                 continue;
             }
@@ -333,69 +327,7 @@ class GameRunner {
         this.projectFilesMeta = nextMeta;
     }
 
-    // A normal Web image owns the game and the SPX runtime in one instance.
-    // Keep it alive across StopGame so StartGame can replay the same image.
-    clearImageCallbacks() {
-        globalThis.FFI = null
-        window.go_wasm_init = () => {}
-        window.gdspx_dispatch = () => {}
-        delete window.gdspx_on_contact_events
-        for (const name of ['ispx_build', 'ispx_start', 'ispx_stop', 'ispx_dispose',
-            'ispx_input_recording_finish', 'ispx_input_session_status']) {
-            delete window[name]
-        }
-    }
-
-    async disposeImage() {
-        const image = this.image
-        if (!image) return
-        const result = window.ispx_dispose()
-        if (result instanceof Error) throw result
-        this.image = null
-        this.clearImageCallbacks()
-        const code = await image.done
-        if (code !== 0) throw new Error(`Game runtime exited with code ${code}`)
-    }
-
-    async loadImage(file) {
-        if (!file || !file.content) throw new Error('Missing game.llgo, recompile the project with ispx')
-        this.clearImageCallbacks()
-        const data = file.content
-        const ir = ArrayBuffer.isView(data)
-            ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
-            : new Uint8Array(data)
-        let image
-        try {
-            image = await Go.runIR(ir)
-            for (const name of ['ispx_build', 'ispx_start', 'ispx_stop', 'ispx_dispose']) {
-                if (typeof window[name] !== 'function') {
-                    throw new Error(`missing ${name}`)
-                }
-            }
-        } catch (error) {
-            // A guest-only image can fail on its first host call, before
-            // registering any hooks. Never continue with older callbacks.
-            if (image && typeof window.ispx_dispose === 'function') {
-                this.image = image
-                await this.disposeImage()
-            } else {
-                image?.done.catch(() => {})
-                this.clearImageCallbacks()
-            }
-            throw new Error(`Cannot load game.llgo: ${error?.message ?? error}. Please recompile the project with ispx.`, { cause: error })
-        }
-        this.image = image
-        const onExit = code => {
-            if (this.image !== image) return
-            this.image = null
-            this.clearImageCallbacks()
-            this.completeGameLifecycle(code)
-            this.notifyExit(code)
-        }
-        image.done.then(onExit, () => onExit(1))
-    }
-
-    async buildGame(files) {
+    buildGame(files) {
         if (this.pendingStops > 0) {
             this.logVerbose('Game build skipped: stop requested');
             return;
@@ -403,21 +335,15 @@ class GameRunner {
         /** @type {{ [path: string]: Uint8Array }} */
         const nonAssetFiles = {};
         for (const [path, file] of Object.entries(files)) {
-            if ((!this.normalMode && path === 'game.llgo') || path.endsWith('.json')) {
+            if (path === 'game.llgo' || path.endsWith(".spx") || path.endsWith(".xgo") || path.endsWith('.json')) {
                 nonAssetFiles[path] = new Uint8Array(file.content);
             }
         }
-        if (this.workerMode) {
+        if (!this.workerMode) {
+            const result = window.ispx_build(nonAssetFiles);
+            if (result instanceof Error) throw result;
+        } else {
             this.nonAssetFiles = nonAssetFiles;
-            return
-        }
-        if (this.normalMode) await this.loadImage(files['game.llgo'])
-        try {
-            const result = window.ispx_build(nonAssetFiles)
-            if (result instanceof Error) throw result
-        } catch (error) {
-            await this.disposeImage()
-            throw error
         }
     }
 
@@ -448,22 +374,11 @@ class GameRunner {
             this.workerMessageManager.setPThreads(threads)
             this.workerMessageManager.callWorkerProjectDataUpdate(this.nonAssetFiles, this.assetURLs)
         } else {
-            if (this.normalMode && !this.image) throw new Error('Load game.llgo before starting the game')
             Module = engine.rtenv;
             globalThis.FFI = self;
-            let started = false
-            try {
-                const result = window.ispx_start(inputSession)
-                if (result instanceof Error) throw result
-                started = true
-                await this.waitInputSessionStarted(inputSession)
-            } catch (error) {
-                if (this.image) {
-                    if (started) await this.stopGame(false)
-                    await this.disposeImage()
-                }
-                throw error
-            }
+            const result = window.ispx_start(inputSession);
+            if (result instanceof Error) throw result;
+            await this.waitInputSessionStarted(inputSession)
         }
     }
 

@@ -475,31 +475,16 @@ func TestRunRejectsInvalidEnvironment(t *testing.T) {
 	}
 }
 
-func TestNativeSourceRequiresWebForSPX(t *testing.T) {
-	for name, source := range map[string]string{
-		"main.spx": "onStart => {}",
-		"main.xgo": `package main
-import spx "github.com/goplus/spx/v4"
-func main() { println(spx.KeyC) }`,
-	} {
-		t.Run(name, func(t *testing.T) {
-			dir := t.TempDir()
-			writeNativeTestFile(t, filepath.Join(dir, name), source)
-			if _, err := nativeSource(os.DirFS(dir)); err == nil || !strings.Contains(err.Error(), "LLGo Web runner") {
-				t.Fatalf("expected SPX Web runner error, got %v", err)
-			}
-		})
-	}
-}
-
 func TestNativeMainCommand(t *testing.T) {
 	if mode := os.Getenv("SPX_NATIVE_TEST_MODE"); mode != "" {
 		t.Cleanup(func() { retainProjectRoot(nil) })
 		if mode == "run twice" {
-			for i := range 2 {
-				if code, err := run(os.Environ()); code != 0 || err != nil {
-					t.Fatalf("run %d = (%d, %v), want success", i+1, code, err)
-				}
+			if code, err := run(os.Environ()); code != 0 || err != nil {
+				t.Fatalf("first run() = (%d, %v), want success", code, err)
+			}
+			code, err := run(os.Environ())
+			if code != 1 || err == nil || !strings.Contains(err.Error(), "configure filesystem roots: ispx: filesystem roots must be configured before Init") {
+				t.Fatalf("second run() = (%d, %v), want filesystem configuration failure", code, err)
 			}
 			return
 		}
@@ -549,7 +534,7 @@ func main() { fmt.Println("portable project executed") }
 		{
 			name:       "interpreter panic",
 			source:     "package main\nfunc main() { panic(\"native test panic\") }\n",
-			wantOutput: "panic: native test panic",
+			wantOutput: "ispxnative: interpreter exited with code 2: native test panic",
 			wantExit:   2,
 		},
 		{
@@ -562,18 +547,14 @@ func main() { os.Exit(7) }
 			wantNoRuntime: true,
 		},
 		{
-			name:   "independent interpreter runs",
+			name:   "interpreter cannot be initialized twice",
 			source: "package main\nfunc main() {}\n",
 			mode:   "run twice",
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			if !tt.missingRoots {
-				if _, err := exec.LookPath("llgo-jit"); err != nil {
-					t.Skip("native execution requires llgo-jit")
-				}
-			}
-			// Verify the command's real exit status in a child process.
+			// Init is process-wide. A fresh process also lets us verify main's
+			// real os.Exit behavior without resetting interpreter internals.
 			ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 			defer cancel()
 			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestNativeMainCommand$")

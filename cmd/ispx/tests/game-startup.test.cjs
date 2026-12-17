@@ -45,6 +45,10 @@ function newRunner(fetch, calls, overrides) {
             'engine.zip': '/engine.zip',
         },
     })
+    runner.startLogicWasm = async response => {
+        calls.push('logic')
+        assert.equal((await response).url, '/ispx.wasm')
+    }
     return runner
 }
 
@@ -63,13 +67,13 @@ function startRunner(queued = false) {
 
 test('starts all downloads before engine initialization and waits for the pack', async () => {
     const { engine, pack, calls, started } = startRunner()
-    assert.deepEqual(calls, ['/engine.wasm', '/engine.zip'])
+    assert.deepEqual(calls, ['/engine.wasm', '/ispx.wasm', '/engine.zip'])
     engine.resolve({ arrayBuffer: async () => 'engine bytes' })
     await new Promise(setImmediate)
-    assert.deepEqual(calls.slice(2), ['init'])
+    assert.deepEqual(calls.slice(3), ['logic', 'init'])
     pack.resolve('pack bytes')
     await started
-    assert.deepEqual(calls.slice(2), ['init', 'unpack', 'start'])
+    assert.deepEqual(calls.slice(3), ['logic', 'init', 'unpack', 'start'])
 })
 
 test('reports an early pack download failure when unpacking', async () => {
@@ -95,14 +99,14 @@ for (const stop of ['StopGame', 'ResetGame']) {
     test(`does not initialize after ${stop} during engine download`, async () => {
         const { engine, pack, calls, runner, started } = startRunner(true)
         await new Promise(setImmediate)
-        assert.deepEqual(calls, ['/engine.wasm', '/engine.zip'])
+        assert.deepEqual(calls, ['/engine.wasm', '/ispx.wasm', '/engine.zip'])
 
         const stopped = runner[stop]()
         pack.resolve('pack bytes')
         engine.resolve({ arrayBuffer: async () => 'engine bytes' })
         await Promise.all([started, stopped])
 
-        assert.deepEqual(calls, ['/engine.wasm', '/engine.zip'])
+        assert.deepEqual(calls, ['/engine.wasm', '/ispx.wasm', '/engine.zip'])
         assert.equal(runner.engine, null)
         assert.equal(runner.pendingStops, 0)
     })
@@ -133,8 +137,8 @@ test('retries engine initialization after failed downloads skip queued stops', a
     assert.equal(runner.pendingStops, 0)
     await runner.InitEngine()
     assert.equal(attempts, 2)
-    assert.deepEqual(calls.slice(2), [
-        '/engine.wasm', '/engine.zip', 'init', 'unpack', 'start',
+    assert.deepEqual(calls.slice(3), [
+        '/engine.wasm', '/ispx.wasm', '/engine.zip', 'logic', 'init', 'unpack', 'start',
     ])
 })
 

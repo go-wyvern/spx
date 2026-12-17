@@ -189,9 +189,9 @@ func TestExportedStartRejectsInvalidInputSession(t *testing.T) {
 }
 
 func TestStartFailureCancelsPreparedInputSession(t *testing.T) {
-	for _, state := range []string{"missing linked entry", "already running"} {
+	for _, state := range []string{"project not ready", "already running"} {
 		t.Run(state, func(t *testing.T) {
-			isolateBrowser(t)
+			isolateSession(t)
 			reported := make(chan string, 1)
 			setJSFunction(t, "gdspx_ext_on_runtime_panic", func(_ js.Value, args []js.Value) any {
 				reported <- args[0].String()
@@ -202,8 +202,7 @@ func TestStartFailureCancelsPreparedInputSession(t *testing.T) {
 			var firstRun chan struct{}
 			if state == "already running" {
 				firstRun = make(chan struct{})
-				browser.prepared = true
-				browser.done = firstRun
+				session.done = firstRun
 			}
 			if result := start.Invoke(map[string]any{"mode": "record"}); !result.IsNull() {
 				t.Fatalf("ispx_start = %v, want null", result)
@@ -228,9 +227,9 @@ func TestStartFailureCancelsPreparedInputSession(t *testing.T) {
 			if want := "interpreter exited with code 2: ispx: " + state; message != want {
 				t.Fatalf("runtime error = %q, want %q", message, want)
 			}
-			browser.Lock()
-			unchanged := browser.done == firstRun
-			browser.Unlock()
+			session.Lock()
+			unchanged := session.done == firstRun
+			session.Unlock()
 			if !unchanged {
 				t.Fatal("failed startup replaced the existing run")
 			}
@@ -295,7 +294,7 @@ func TestJSFilesConversionPreservesBinaryData(t *testing.T) {
 }
 
 func TestExportedBuildPreparesConfiguration(t *testing.T) {
-	isolateBrowser(t)
+	isolateSession(t)
 	build := js.Global().Get("ispx_build")
 	for _, test := range []struct {
 		name string
@@ -313,13 +312,22 @@ func TestExportedBuildPreparesConfiguration(t *testing.T) {
 			}
 		})
 	}
-	for _, name := range []string{"ispx_build", "ispx_start", "ispx_stop", "ispx_dispose", "ispx_input_session_status", "ispx_input_recording_finish"} {
+	for _, name := range []string{"ispx_build", "ispx_start", "ispx_stop", "ispx_input_session_status", "ispx_input_recording_finish"} {
 		if js.Global().Get(name).Type() != js.TypeFunction {
 			t.Errorf("missing JavaScript function %s", name)
 		}
 	}
-	if result := build.Invoke(map[string]any{"assets/index.json": copyBytesToJS([]byte("{}"))}); !result.IsNull() || !browser.prepared {
-		t.Fatalf("ispx_build = %v, prepared = %v", result, browser.prepared)
+	if err := Init(&testInterpreter{}); err != nil {
+		t.Fatal(err)
+	}
+	if msg := assertJSError(t, build.Invoke(map[string]any{"main.spx": copyBytesToJS([]byte("onStart => {}"))})); !strings.Contains(msg, "missing in-memory package importer") {
+		t.Fatal(msg)
+	}
+	if msg := assertJSError(t, build.Invoke(map[string]any{"game.llgo": copyBytesToJS([]byte("LLGOWM01"))})); !strings.Contains(msg, "standalone Wasm") {
+		t.Fatal(msg)
+	}
+	if result := build.Invoke(map[string]any{"game.llgo": copyBytesToJS([]byte("test IR"))}); !result.IsNull() || string(session.ir) != "test IR" {
+		t.Fatalf("ispx_build = %v, ir = %q", result, session.ir)
 	}
 }
 
@@ -372,18 +380,9 @@ func TestJSInputSessionDefaults(t *testing.T) {
 	}
 }
 
-func isolateBrowser(t *testing.T) {
-	t.Helper()
-	t.Cleanup(func() {
-		browser.Lock()
-		defer browser.Unlock()
-		browser.prepared, browser.done, browser.entry, browser.dispose = false, nil, nil, nil
-	})
-}
-
 func TestExportedStartReportsInterpreterFailure(t *testing.T) {
-	isolateBrowser(t)
-	// No configuration or linked entry has been provided.
+	isolateSession(t)
+	// No project has been prepared.
 	messages := make(chan string, 1)
 	reset := make(chan struct{}, 1)
 	setJSFunction(t, "gdspx_ext_on_runtime_panic", func(_ js.Value, args []js.Value) any {
@@ -402,16 +401,16 @@ func TestExportedStartReportsInterpreterFailure(t *testing.T) {
 	if message := <-messages; !strings.Contains(message, "interpreter exited with code") {
 		t.Fatalf("interpreter failure = %q", message)
 	}
-	browser.Lock()
-	running := browser.done != nil
-	browser.Unlock()
+	session.Lock()
+	running := session.done != nil
+	session.Unlock()
 	if running {
 		t.Fatal("failed interpreter still reports a running instance")
 	}
 }
 
 func TestJSStopWithNoRunningInterpreter(t *testing.T) {
-	isolateBrowser(t)
+	isolateSession(t)
 	synctest.Test(t, func(t *testing.T) {
 		if result := ispxStop(nil); result != nil {
 			t.Fatalf("ispx_stop = %v, want nil", result)

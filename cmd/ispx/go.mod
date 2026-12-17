@@ -2,7 +2,10 @@ module github.com/goplus/spx/v4/cmd/ispx
 
 go 1.27.0
 
-require github.com/goplus/spx/v4 v4.0.0
+require (
+	github.com/goplus/spx/v4 v4.0.0
+	github.com/xgo-dev/llgo v1.0.11-0.20261215082912-69f9169c445f
+)
 
 require (
 	github.com/creack/goselect v0.1.2 // indirect
@@ -17,7 +20,6 @@ require (
 	github.com/tdewolff/minify/v2 v2.24.19 // indirect
 	github.com/tdewolff/parse/v2 v2.8.16 // indirect
 	github.com/visualfc/gid v0.3.6 // indirect
-	github.com/xgo-dev/llgo v1.0.11-0.20261215082912-69f9169c445f // indirect
 	github.com/xgo-dev/llgo/runtime v0.0.0-20261215082912-69f9169c445f // indirect
 	github.com/xgo-dev/llvm v0.11.0 // indirect
 	github.com/xgo-dev/plan9asm v0.7.0 // indirect
@@ -38,6 +40,6 @@ replace github.com/goplus/spx/v4 => ../..
 replace golang.org/x/tools => github.com/xgo-dev/tools v0.51.1
 
 // Use the jit fork for interp and its matching runtime until they land upstream.
-replace github.com/xgo-dev/llgo v1.0.11-0.20261215082912-69f9169c445f => github.com/go-wyvern/llgo v0.0.0-20261217151822-f75ee0f70062
+replace github.com/xgo-dev/llgo v1.0.11-0.20261215082912-69f9169c445f => github.com/go-wyvern/llgo v0.0.0-20261217144606-07c16eb1405c
 
-replace github.com/xgo-dev/llgo/runtime v0.0.0-20261215082912-69f9169c445f => github.com/go-wyvern/llgo/runtime v0.0.0-20261217151822-f75ee0f70062
+replace github.com/xgo-dev/llgo/runtime v0.0.0-20261215082912-69f9169c445f => github.com/go-wyvern/llgo/runtime v0.0.0-20261217144606-07c16eb1405c

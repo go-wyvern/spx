@@ -22,7 +22,6 @@ import (
 	"fmt"
 	"os"
 	"reflect"
-	"runtime"
 	"slices"
 
 	spxfs "github.com/goplus/spx/v4/fs"
@@ -131,10 +130,6 @@ func setupGameSystems(g *Game, proj *coreproject.ProjectConfig) {
 }
 
 func parseCommandLineFlags(conf *Config) {
-	// One browser runtime serves many projects and has no game command line.
-	if runtime.GOOS == "js" {
-		return
-	}
 	f := flag.CommandLine
 	effects, err := coreproject.ParseCommandLineFlags(f, os.Args[1:], conf)
 	if err != nil {

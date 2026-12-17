@@ -28,27 +28,23 @@ import (
 	"github.com/goplus/spx/v4/cmd/spx/internal/util"
 )
 
-func (cmd *CmdTool) webCompilerPath() string {
-	return filepath.Join(cmd.GoBinPath, "ispx-build"+executableSuffix(runtime.GOOS))
-}
-
-func (cmd *CmdTool) buildWebImage(output string) error {
-	dir := cmd.findSpxRoot()
-	if dir == "" {
-		dir = cmd.TargetDir
-	}
-	if err := util.ExecCommand(util.CommandOptions{Dir: dir}, cmd.webCompilerPath(), "-o", output, cmd.TargetDir); err != nil {
-		return fmt.Errorf("compile game.llgo with ispx-build (install with cmd/spx/install.sh --web): %w", err)
-	}
-	return nil
-}
-
 func (cmd *CmdTool) BuildWasm() error {
-	webBuildDir := filepath.Join(cmd.ProjectDir, ".builds", "web")
+	if _, err := cmd.genGo(); err != nil {
+		return err
+	}
+
+	webBuildDir := path.Join(cmd.ProjectDir, ".builds/web/")
 	if err := os.MkdirAll(webBuildDir, 0755); err != nil {
 		return fmt.Errorf("failed to create web build directory: %w", err)
 	}
-	return cmd.buildWebImage(filepath.Join(webBuildDir, "game.llgo"))
+	filePath := path.Join(webBuildDir, "ispx.wasm")
+
+	logDebugf("Building WebAssembly binary: %s", filePath)
+	envVars := []string{"GOOS=js", "GOARCH=wasm"}
+	if err := util.ExecCommand(util.CommandOptions{Dir: cmd.GoDir, Env: envVars}, "go", "build", "-o", filePath); err != nil {
+		return fmt.Errorf("webassembly build failed: %w", err)
+	}
+	return nil
 }
 
 // BuildTinyGoLib builds a TinyGo static library.

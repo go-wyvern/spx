@@ -117,7 +117,7 @@ help-advanced: ## Show all commands, including low-level targets
 	@echo "Advanced variable notes:"
 	@echo "  MODE defaults to normal for Web-related targets."
 	@echo "  WEB defaults to 0; truthy values enable web tooling/runtime for 'make install'."
-	@echo "  LLGO selects the Web compiler. LLGO_ROOT selects a local LLGo checkout."
+	@echo "  SPX_ISPX_PROFILE defaults to ai; use base for a Web interpreter without Builder AI."
 	@echo "  PLATFORM is required by download-engine."
 	@echo "  GODOT_REF is optional for pin-godot targets; omitting it retains the current lock ref."
 	@echo "  bump-release requires authenticated gh access; current tags must be public and target tags unused."
@@ -255,8 +255,10 @@ generate: ## Generate bindings and both runtime variants, then format all module
 generate-bindings: ## Generate Godot/GDExtension binding code
 	cd ./internal/cmd/codegen && $(LOCKED_GO) run .
 
-generate-runtime: ## Generate CLI dependency metadata
+generate-runtime: ## Generate interpreter registrations, icall filter data, and CLI dependency metadata
+	$(LOCKED_GO) generate ./pkg/ispx/...
 	$(LOCKED_GO) generate ./cmd/spx/internal/command/...
+	cd ./cmd/ispx/ai && $(LOCKED_GO) generate ./...
 
 clean-projects: ## Delete generated artifacts (.temp/, project/, .gdspx_web_server*.pid, go.mod, go.sum, gox.mod) from tutorial/test projects
 	@find -P tutorial test \( \

@@ -148,7 +148,7 @@ install_web_runtime() {
     echo "Installing ispx web runtime..."
     rm -rf "$gopath_bin_dir/ispx"
     mkdir -p "$gopath_bin_dir/ispx"
-    cp ../ispx/web/* ../ispx/go.wasm.exec.js "$gopath_bin_dir/ispx/"
+    cp ../ispx/web/* "$gopath_bin_dir/ispx/"
     echo "Installed ispx web runtime to $gopath_bin_dir/ispx/"
 }
 
@@ -185,7 +185,11 @@ echo "Building ispx..."
 
 if [ "$install_web" -eq 1 ]; then
     ( cd ../ispx && GOFLAGS="-buildvcs=false" ./build.sh )
-    ( cd ../ispx && go build -buildvcs=false -o "$gopath_bin_dir/ispx-build$(go env GOEXE)" . )
+    cp ../ispx/ispx.wasm "$gopath_bin_dir/"
+    # A non-optimized build must not leave a compressed artifact from an older
+    # runtime behind. Optimized workflows recreate it after installation.
+    rm -f "$gopath_bin_dir/ispx.wasm.br"
+
     install_web_runtime
 fi
 
