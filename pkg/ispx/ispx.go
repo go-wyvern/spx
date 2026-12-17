@@ -1,3 +1,5 @@
+//go:build !js
+
 /*
  * Copyright (c) 2021 The XGo Authors (xgo.dev). All rights reserved.
  *
@@ -14,230 +16,96 @@
  * limitations under the License.
  */
 
+// Package ispx compiles SPX scripts on the development machine and runs
+// saved LLGo images in a js/wasm host.
 package ispx
 
 import (
+	_ "embed"
 	"fmt"
-	"io/fs"
-	"sync"
+	"strings"
 
-	"github.com/goplus/ixgo"
-	"github.com/goplus/ixgo/transform"
-	"github.com/goplus/ixgo/xgobuild"
-	spxfs "github.com/goplus/spx/v4/fs"
-	"github.com/goplus/spx/v4/internal/engine"
+	"github.com/goplus/spx/v4"
 	"github.com/goplus/spx/v4/internal/spxproject"
 	"github.com/goplus/spx/v4/pkg/ispx/internal/memfs"
+	"github.com/goplus/xgo/x/build"
+	"github.com/xgo-dev/llgo/interp"
 )
 
-var (
-	mu          sync.Mutex
-	ixgoCtx     *ixgo.Context
-	ixgoInterp  *ixgo.Interp
-	runDone     chan struct{}
-	optimizeSSA bool
-)
-
-var preloadImportPaths = []string{
-	"fmt",
-	"io",
-	"io/fs",
-	"math",
-	"os",
-	"reflect",
-	"strconv",
-	"strings",
-	"sync",
-	"sync/atomic",
-	"time",
-	spxPackagePath,
-	"github.com/goplus/spx/v4/pkg/scratchcompat",
-	"github.com/qiniu/x/osx",
-	"github.com/qiniu/x/stringslice",
-	"github.com/qiniu/x/stringutil",
-	"github.com/qiniu/x/xgo",
-	"github.com/qiniu/x/xgo/ng",
-}
-
-// ixgo needs an interpreted version of the generic XGo widget lookup hook.
-// See https://github.com/goplus/builder/issues/765#issuecomment-2313915805.
-const widgetLookupPatch = `
-package spx
-
-import . "` + spxPackagePath + `"
-
-func XGot_Game_XGox_GetWidget[T any](sg ShapeGetter, name WidgetName) *T {
-	widget, ok := GetWidget(sg, name).(any).(*T)
-	if !ok {
-		panic("GetWidget: type mismatch - " + name)
-	}
-	return widget
-}
-`
-
-// InitOption configures interpreter initialization.
-type InitOption func(*initOptions)
-
-type initOptions struct {
-	optimizeSSA bool
-}
-
-// WithSSAOptimization enables ixgo's default SSA transformation pipeline before
-// creating the interpreter.
-func WithSSAOptimization() InitOption {
-	return func(options *initOptions) {
-		options.optimizeSSA = true
-	}
-}
-
-// ConfigureFilesystemRoots sets strict project and asset roots before Init.
-func ConfigureFilesystemRoots(projectDir, assetDir string) error {
-	mu.Lock()
-	defer mu.Unlock()
-	if ixgoCtx != nil {
-		return fmt.Errorf("ispx: filesystem roots must be configured before Init")
-	}
-	return engine.SetFilesystemRoots(projectDir, assetDir)
-}
-
-// Init initializes the interpreter once. A nil ctx selects the defaults from
-// [NewContext]. A nil ctx.Lookup adds no external import directories.
-// The caller must leave ctx unchanged after initialization.
-func Init(ctx *ixgo.Context, options ...InitOption) error {
-	mu.Lock()
-	defer mu.Unlock()
-
-	if ixgoCtx != nil {
-		panic("ispx: already initialized")
-	}
-
-	var opts initOptions
-	for _, option := range options {
-		option(&opts)
-	}
-
-	if ctx == nil {
-		ctx = NewContext(ixgo.SupportMultipleInterp | ixgo.EnableCachedReg | xgobuild.StaticLoad)
-	}
-	if ctx.Lookup == nil {
-		ctx.Lookup = func(string, string) (string, bool) { return "", false }
-	}
-	ctx.SetPanic(logRuntimePanic)
-
-	for _, path := range preloadImportPaths {
-		ctx.Loader.Import(path)
-	}
-
-	if err := ctx.RegisterPatch(spxPackagePath, widgetLookupPatch); err != nil {
-		return fmt.Errorf("failed to register spx patch: %w", err)
-	}
-
-	ixgoCtx = ctx
-	optimizeSSA = opts.optimizeSSA
-	return nil
-}
-
-func prepareProject(files map[string][]byte) error { return Build(files) }
-func runProject() (int, error)                     { return Run() }
-
-// Build builds the spx code from the provided files into the interpreter.
-func Build(files map[string][]byte) error {
-	return BuildFS(memfs.FS(files))
-}
-
-// BuildFS builds from a borrowed file system that must remain usable while the
-// Engine can load project resources.
-func BuildFS(fsys fs.FS) error {
-	stopRunAndLock()
-	defer mu.Unlock()
-
-	if ixgoCtx == nil {
-		panic("ispx: not initialized")
-	}
-
-	// Release previous interpreter resources if any.
-	if ixgoInterp != nil {
-		ixgoInterp.UnsafeRelease()
-		ixgoInterp = nil
-	}
-
-	source, err := xgobuild.BuildFSDir(ixgoCtx, parserFS{fsys}, ".")
-	if err != nil {
-		return fmt.Errorf("failed to build XGo source: %w", err)
-	}
-
-	pkg, err := ixgoCtx.LoadFile("main.go", source)
-	if err != nil {
-		return fmt.Errorf("failed to load XGo source: %w", err)
-	}
-	if optimizeSSA {
-		if err := transform.Transform(pkg); err != nil {
-			return fmt.Errorf("failed to transform SSA: %w", err)
-		}
-	}
-
-	interp, err := ixgoCtx.NewInterp(pkg)
-	if err != nil {
-		return fmt.Errorf("failed to create interp: %w", err)
-	}
-
-	// Project resources are loaded lazily from Engine callbacks, so publish
-	// the new schema only after every fallible build step has succeeded. A
-	// failed rebuild must not replace a previously working resource source.
-	spxfs.RegisterSchema("", func(path string) (spxfs.Dir, error) {
-		return newResourceDir(fsys, path), nil
-	})
-	ixgoInterp = interp
-	return nil
-}
-
-// Run runs the interpreter. It blocks until the interpreter exits. After it
-// returns, the interpreter must be rebuilt before running again.
-func Run() (exitCode int, err error) {
-	mu.Lock()
-	if ixgoInterp == nil {
-		mu.Unlock()
-		panic("ispx: not built")
-	}
-	if runDone != nil {
-		mu.Unlock()
-		panic("ispx: already running")
-	}
-	ctx, interp := ixgoCtx, ixgoInterp
-	runDone = make(chan struct{})
-	mu.Unlock()
-
-	defer func() {
-		mu.Lock()
-		close(runDone)
-		runDone = nil
-		mu.Unlock()
-	}()
-
-	return ctx.RunInterp(interp, "main.go", nil)
-}
-
-// Shutdown requests the game to stop and waits for it to exit.
-func Shutdown() error {
-	stopRunAndLock()
-	mu.Unlock()
-	return nil
-}
-
-// stopRunAndLock requests exit for any active Run and returns with mu held.
-func stopRunAndLock() {
-	mu.Lock()
-	for runDone != nil {
-		done := runDone
-		mu.Unlock()
-
-		engine.RequestExit(0)
-		<-done
-
-		mu.Lock()
-	}
-}
+//go:embed internal/guest/spx.go
+var guest string
 
 func init() {
-	xgobuild.RegisterProject(spxproject.New())
+	p := spxproject.New()
+	build.RegisterClassFileType(p.Ext, p.Class, p.Works, p.PkgPaths...)
+}
+
+// Build compiles SPX project sources into a reusable LLGo browser image.
+// Run this on a development machine from a module that resolves SPX.
+func Build(files map[string][]byte) ([]byte, error) {
+	src, err := build.Default().BuildFSDir(parserFS{memfs.FS(files)}, ".")
+	if err != nil {
+		return nil, fmt.Errorf("ispx: build XGo: %w", err)
+	}
+	src, err = guestImports(src)
+	if err != nil {
+		return nil, err
+	}
+	c := interp.NewContext()
+	if err := registerValues(c); err != nil {
+		return nil, err
+	}
+	c.Target = interp.TargetJSWasm
+	pkg := new(scriptGame).hostPackage()
+	pkg.Source = []byte(guest + valueSource() + spriteSource() + fmt.Sprintf(`
+const (
+	KeyRight Key = %d
+	KeyLeft Key = %d
+	KeyUp Key = %d
+	KeyDown Key = %d
+	KeySpace Key = %d
+)
+`, spx.KeyRight, spx.KeyLeft, spx.KeyUp, spx.KeyDown, spx.KeySpace))
+	if err := c.RegisterPackage(pkg); err != nil {
+		return nil, err
+	}
+	return c.CompileIR("main.go", src)
+}
+
+//go:embed internal/guest/sprite.go
+var spriteGuest string
+
+// Keep guest constants aligned with SPX, including its unexported enum types.
+func spriteSource() string {
+	_, body, _ := strings.Cut(spriteGuest, "package spx")
+	return body + fmt.Sprintf(`
+const (
+    ThisScript StopKind = %d
+    KeyC Key = %d
+    KeyZ Key = %d
+    Next SwitchAction = %d
+    Prev SwitchAction = %d
+    Mouse SpecialObject = %d
+    Edge SpecialObject = %d
+    EdgeLeft SpecialObject = %d
+    EdgeRight SpecialObject = %d
+    EdgeTop SpecialObject = %d
+    EdgeBottom SpecialObject = %d
+    ColorEffect EffectKind = %d
+    FishEyeEffect EffectKind = %d
+    WhirlEffect EffectKind = %d
+    PixelateEffect EffectKind = %d
+    MosaicEffect EffectKind = %d
+    BrightnessEffect EffectKind = %d
+    GhostEffect EffectKind = %d
+    PenHue PenColorParam = %d
+    PenSaturation PenColorParam = %d
+    PenBrightness PenColorParam = %d
+    PenTransparency PenColorParam = %d
+)
+`, spx.ThisScript, spx.KeyC, spx.KeyZ, spx.Next, spx.Prev, spx.Mouse, spx.Edge,
+		spx.EdgeLeft, spx.EdgeRight, spx.EdgeTop, spx.EdgeBottom,
+		spx.ColorEffect, spx.FishEyeEffect, spx.WhirlEffect, spx.PixelateEffect,
+		spx.MosaicEffect, spx.BrightnessEffect, spx.GhostEffect,
+		spx.PenHue, spx.PenSaturation, spx.PenBrightness, spx.PenTransparency)
 }

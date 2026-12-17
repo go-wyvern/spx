@@ -37,7 +37,11 @@ done
 go generate ./cmd/spx/internal/command/...
 go generate ./pkg/ispx/...
 if [ "$check_export_types" = false ]; then
-  git restore -- "${type_snapshots[@]}"
+  for type_snapshot in "${type_snapshots[@]}"; do
+    if git ls-files --error-unmatch -- "$type_snapshot" >/dev/null 2>&1; then
+      git restore -- "$type_snapshot"
+    fi
+  done
 fi
 
 git diff --exit-code

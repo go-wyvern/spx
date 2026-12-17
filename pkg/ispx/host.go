@@ -10,6 +10,10 @@ import (
 	"github.com/xgo-dev/llgo/interp"
 )
 
+// Register the guest facade under a sibling of SPX's real packages. Registering
+// the root module would hide its shared pure-Go code from the guest compiler.
+const guestPath = "github.com/goplus/spx/v4/llgo"
+
 // Use the same declarations to generate guest stubs and to dispatch calls.
 // Only the explicitly listed methods are visible to a script.
 func (g *scriptGame) hostPackage() interp.HostPackage {

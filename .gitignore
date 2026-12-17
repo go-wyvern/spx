@@ -50,3 +50,5 @@ tutorial/**/.gdspx_web_server*.pid
 test/**/.temp/
 test/**/project/
 test/**/.gdspx_web_server*.pid
+/cmd/ispx/go.wasm.exec.js
+/cmd/ispx/ispx.wasm

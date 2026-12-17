@@ -647,7 +647,6 @@ func TestRunWebExportsBeforeStartingServer(t *testing.T) {
 			cmd := newWebExportFixture(t, mode)
 			t.Setenv("SPX_SERVER_EXPECTED", filepath.Join(cmd.WebDir, "game.zip"))
 			installCommandTestTools(t, map[string]string{
-				"go":     `printf '%s\n' "$SPX_WEB_GOROOT"`,
 				"python": `test -f "$SPX_SERVER_EXPECTED"; exit 0`,
 			})
 			// The fake server must finish checking the export before the startup

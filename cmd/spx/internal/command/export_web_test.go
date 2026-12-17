@@ -71,9 +71,10 @@ func TestExportWebUsesInstalledRuntimeWithoutProjectBuild(t *testing.T) {
 	binDir := filepath.Join(goPath, "bin")
 	runtimeDir := filepath.Join(binDir, "gdspxrttest_webnormal")
 	for name, data := range map[string]string{
-		filepath.Join(runtimeDir, "engine.html"):   "<html>runtime</html>",
-		filepath.Join(binDir, "ispx", "runner.js"): "interpreter runtime",
-		filepath.Join(binDir, "ispx.wasm"):         "interpreter wasm",
+		filepath.Join(runtimeDir, "engine.html"):         "<html>runtime</html>",
+		filepath.Join(binDir, "ispx", "runner.js"):       "interpreter runtime",
+		filepath.Join(binDir, "ispx", "go.wasm.exec.js"): "LLGo loader",
+		filepath.Join(binDir, "ispx.wasm"):               "interpreter wasm",
 	} {
 		writeCommandTestFile(t, name, data)
 	}
@@ -88,11 +89,12 @@ func TestExportWebUsesInstalledRuntimeWithoutProjectBuild(t *testing.T) {
 	}
 	webDir := filepath.Join(projectRoot, "project", ".builds", "web")
 	for name, want := range map[string]string{
-		"index.html": "<html>runtime</html>",
-		"ispx.wasm":  "interpreter wasm",
-		"base.txt":   "web test base\n",
-		"normal.txt": "web test normal\n",
-		"runner.js":  "interpreter runtime",
+		"index.html":      "<html>runtime</html>",
+		"ispx.wasm":       "interpreter wasm",
+		"base.txt":        "web test base\n",
+		"normal.txt":      "web test normal\n",
+		"runner.js":       "interpreter runtime",
+		"go.wasm.exec.js": "LLGo loader",
 	} {
 		got, err := os.ReadFile(filepath.Join(webDir, name))
 		// Embedded text fixtures can have CRLF line endings on Windows.
@@ -680,7 +682,7 @@ func TestWebExportMissingPrerequisites(t *testing.T) {
 			}
 		})
 	}
-	for _, failure := range []string{"protected generated directory", "interpreter", "go env", "wasm runtime", "project assets", "interpreter wasm"} {
+	for _, failure := range []string{"protected generated directory", "interpreter", "wasm runtime", "project assets", "interpreter wasm"} {
 		t.Run(failure, func(t *testing.T) {
 			cmd := newWebExportFixture(t, webNormalMode)
 			want := ""
@@ -694,14 +696,11 @@ func TestWebExportMissingPrerequisites(t *testing.T) {
 					t.Fatal(err)
 				}
 				want = "ispx web runtime not found"
-			case "go env":
-				installCommandTestTools(t, map[string]string{"go": "exit 17"})
-				want = "failed to get GOROOT"
 			case "wasm runtime":
-				if err := os.Remove(filepath.Join(os.Getenv("SPX_WEB_GOROOT"), "lib", "wasm", "wasm_exec.js")); err != nil {
+				if err := os.Remove(filepath.Join(cmd.GoBinPath, "ispx", "go.wasm.exec.js")); err != nil {
 					t.Fatal(err)
 				}
-				want = "failed to copy wasm_exec.js"
+				want = "missing LLGo loader"
 			case "project assets":
 				if err := os.Remove(filepath.Join(cmd.TargetDir, "assets", "index.json")); err != nil {
 					t.Fatal(err)
@@ -1195,10 +1194,6 @@ func newWebExportFixture(t *testing.T, mode string) *CmdTool {
 		t.Fatal(err)
 	}
 	root = filepath.Join(root, "game[one]")
-	goRoot := filepath.Join(root, "goroot")
-	t.Setenv("SPX_WEB_GOROOT", goRoot)
-	t.Setenv("SPX_WEB_PROJECT_DIR", root)
-	installCommandTestTools(t, map[string]string{"go": `test "$*" = 'env GOROOT'; test "$(pwd -P)" = "$SPX_WEB_PROJECT_DIR"; printf '%s\n' "$SPX_WEB_GOROOT"`})
 	cmd := &CmdTool{
 		TargetDir: root, ProjectDir: filepath.Join(root, "project"),
 		WebDir: filepath.Join(root, "project", ".builds", "web"), GoBinPath: filepath.Join(root, "bin"), Version: "test",
@@ -1214,7 +1209,7 @@ func newWebExportFixture(t *testing.T, mode string) *CmdTool {
 		filepath.Join(cmd.GoBinPath, "ispx", "game.js"):          "game();",
 		filepath.Join(cmd.GoBinPath, "ispx", "lab", "debug.txt"): "debug only",
 		filepath.Join(cmd.GoBinPath, "ispx.wasm"):                "interpreter wasm",
-		filepath.Join(goRoot, "lib", "wasm", "wasm_exec.js"):     "runtime();",
+		filepath.Join(cmd.GoBinPath, "ispx", "go.wasm.exec.js"):  "runtime();",
 	} {
 		writeCommandTestFile(t, name, content)
 	}

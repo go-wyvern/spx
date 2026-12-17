@@ -335,7 +335,7 @@ class GameRunner {
         /** @type {{ [path: string]: Uint8Array }} */
         const nonAssetFiles = {};
         for (const [path, file] of Object.entries(files)) {
-            if (path === 'game.llgo' || path.endsWith(".spx") || path.endsWith(".xgo") || path.endsWith('.json')) {
+            if (path === 'game.llgo' || path.endsWith('.json')) {
                 nonAssetFiles[path] = new Uint8Array(file.content);
             }
         }

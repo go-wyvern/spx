@@ -144,14 +144,10 @@ func (cmd *CmdTool) buildWebBundle(mode string) error {
 		return err
 	}
 
-	output, err := util.OutputCommand(util.CommandOptions{Dir: cmd.TargetDir}, "go", "env", "GOROOT")
-	if err != nil {
-		return fmt.Errorf("failed to get GOROOT: %w", err)
-	}
-	goroot := strings.TrimSpace(string(output))
-	wasmExecPath := filepath.Join(goroot, "lib", "wasm", "wasm_exec.js")
-	if err := fileutil.CopyFile(wasmExecPath, filepath.Join(cmd.WebDir, "go.wasm.exec.js")); err != nil {
-		return fmt.Errorf("failed to copy wasm_exec.js: %w", err)
+	// The loader is generated alongside ispx.wasm by LLGo and installed with
+	// the interpreter web files. A stock Go loader cannot start this host.
+	if !util.IsFileExist(filepath.Join(ispxWebDir, "go.wasm.exec.js")) {
+		return fmt.Errorf("missing LLGo loader in %s", ispxWebDir)
 	}
 	if err := pack.PackProject(cmd.TargetDir, filepath.Join(cmd.WebDir, "game.zip")); err != nil {
 		return err

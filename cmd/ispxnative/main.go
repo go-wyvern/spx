@@ -24,14 +24,18 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
-	_ "unsafe"
 
 	spxfs "github.com/goplus/spx/v4/fs"
 	"github.com/goplus/spx/v4/internal/base/fileutil"
 	coreproject "github.com/goplus/spx/v4/internal/core/project"
 	"github.com/goplus/spx/v4/internal/interpsession"
-	"github.com/goplus/spx/v4/pkg/ispx"
+	"github.com/goplus/xgo/parser"
+	"github.com/goplus/xgo/parser/fsx/memfs"
+	"github.com/goplus/xgo/token"
+	"github.com/goplus/xgo/x/build"
+	"github.com/xgo-dev/llgo/interp"
 )
 
 // pinnedProjectFiles preserves os.Root.FS's optional file operations.
@@ -77,22 +81,67 @@ func run(env []string) (int, error) {
 	if err != nil {
 		return 1, err
 	}
-	if err := ispx.ConfigureFilesystemRoots(roots.ProjectDir, roots.AssetDir); err != nil {
-		return 1, fmt.Errorf("configure filesystem roots: %w", err)
-	}
-	if err := ispx.Init(nil); err != nil {
-		return 1, fmt.Errorf("initialize interpreter: %w", err)
-	}
-
-	if err := buildPinnedProject(roots.ProjectDir, configOverlay, ispx.BuildFS); err != nil {
+	ctx := interp.NewContext()
+	ctx.Dir = roots.ProjectDir
+	var ir []byte
+	if err := buildPinnedProject(roots.ProjectDir, configOverlay, func(fsys fs.FS) error {
+		source, err := nativeSource(fsys)
+		if err != nil {
+			return err
+		}
+		ir, err = ctx.CompileIR("main.go", source)
+		return err
+	}); err != nil {
 		return 1, fmt.Errorf("build project: %w", err)
 	}
-
-	exitCode, err := ispx.Run()
+	defer retainProjectRoot(nil)
+	exitCode, err := ctx.RunIR(ir)
 	if err != nil {
 		return exitCode, fmt.Errorf("interpreter exited with code %d: %w", exitCode, err)
 	}
 	return exitCode, nil
+}
+
+// LLGo's native interpreter can execute standalone XGo programs. The
+// object and event bindings required by SPX games are browser-only.
+func nativeSource(fsys fs.FS) ([]byte, error) {
+	entries, err := fs.ReadDir(fsys, ".")
+	if err != nil {
+		return nil, err
+	}
+	webOnly := fmt.Errorf("SPX games require the LLGo Web runner")
+	var names []string
+	files := make(map[string]string)
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		name := e.Name()
+		switch filepath.Ext(name) {
+		case ".spx":
+			return nil, webOnly
+		case ".xgo", ".go":
+			data, err := fs.ReadFile(fsys, name)
+			if err != nil {
+				return nil, err
+			}
+			file, err := parser.ParseFile(token.NewFileSet(), name, data, parser.ImportsOnly)
+			if err != nil {
+				return nil, err
+			}
+			for _, spec := range file.Imports {
+				if path, _ := strconv.Unquote(spec.Path.Value); path == "github.com/goplus/spx/v4" {
+					return nil, webOnly
+				}
+			}
+			names = append(names, name)
+			files[name] = string(data)
+		}
+	}
+	if len(names) == 0 {
+		return nil, fmt.Errorf("no XGo source files found")
+	}
+	return build.Default().BuildFSDir(memfs.New(map[string][]string{".": names}, files), ".")
 }
 
 // buildPinnedProject keeps the root open for deferred resource loads.

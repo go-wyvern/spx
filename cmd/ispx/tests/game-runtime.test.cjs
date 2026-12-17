@@ -156,17 +156,16 @@ test('forwards saved LLGo images and configuration without requiring source file
     assert.deepEqual(Buffer.from(inputs['game.llgo']), image)
 })
 
-test('forwards XGo sources alongside SPX scripts and JSON to the interpreter', () => {
+test('omits source files when preparing LLGo images', () => {
     const { runner, context } = newRunner('normal')
     let inputs
     context.ispx_build = files => { inputs = files }
     const source = { content: Buffer.from('func answer() int { return 42 }') }
     runner.buildGame({
-        'helper.xgo': source, 'main.spx': { content: [] },
+        'game.llgo': { content: [1] }, 'helper.xgo': source, 'main.spx': { content: [] },
         'assets/index.json': { content: [] }, 'assets/hero.png': { content: [] },
     })
-    assert.deepEqual(Object.keys(inputs).sort(), ['assets/index.json', 'helper.xgo', 'main.spx'])
-    assert.deepEqual(Buffer.from(inputs['helper.xgo']), source.content)
+    assert.deepEqual(Object.keys(inputs).sort(), ['assets/index.json', 'game.llgo'])
 })
 
 for (const mode of ['normal', 'miniprogram', 'worker', 'minigame']) {

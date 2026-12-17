@@ -1,3 +1,3 @@
-// Package main builds the SPX Web interpreter without optional integrations.
-// The ai submodule provides the default local build with Builder AI support.
+// Command ispx compiles game.llgo on the development machine. Its js/wasm
+// build serves as the reusable SPX host for saved images.
 package main

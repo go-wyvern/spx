@@ -43,7 +43,7 @@ func init() {
 	registerJSFunc("ispx_input_session_status", ispxInputSessionStatus)
 }
 
-// ispxBuild prepares a source project or a saved program for the selected runtime.
+// ispxBuild receives game.llgo and the project configuration from JavaScript.
 func ispxBuild(args []js.Value) any {
 	if len(args) == 0 {
 		return errors.New("missing files argument")
