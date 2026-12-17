@@ -40,6 +40,6 @@ replace github.com/goplus/spx/v4 => ../..
 replace golang.org/x/tools => github.com/xgo-dev/tools v0.51.1
 
 // Use the jit fork for interp and its matching runtime until they land upstream.
-replace github.com/xgo-dev/llgo v1.0.11-0.20261215082912-69f9169c445f => github.com/go-wyvern/llgo v0.0.0-20261217164543-efbfc08a1dbd
+replace github.com/xgo-dev/llgo v1.0.11-0.20261215082912-69f9169c445f => github.com/go-wyvern/llgo v0.0.0-20261217165001-1c6db158ff33
 
-replace github.com/xgo-dev/llgo/runtime v0.0.0-20261215082912-69f9169c445f => github.com/go-wyvern/llgo/runtime v0.0.0-20261217164543-efbfc08a1dbd
+replace github.com/xgo-dev/llgo/runtime v0.0.0-20261215082912-69f9169c445f => github.com/go-wyvern/llgo/runtime v0.0.0-20261217165001-1c6db158ff33
