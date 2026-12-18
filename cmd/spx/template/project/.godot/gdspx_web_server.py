@@ -2,6 +2,7 @@
 
 import argparse
 import contextlib
+import hashlib
 import ipaddress
 import json
 import os
@@ -49,6 +50,38 @@ class OriginAccessError(Exception):
 
 
 class SPXRequestHandler(SimpleHTTPRequestHandler):
+    def send_head(self):
+        # runweb can replace the archive several times within one second.
+        # Use the bytes of the same open file we serve, not Last-Modified.
+        if urllib.parse.urlparse(self.path).path != "/game.zip":
+            return super().send_head()
+        try:
+            archive = open(self.translate_path(self.path), "rb")
+        except OSError:
+            self.send_error(404, "File not found")
+            return None
+        try:
+            digest = hashlib.sha256()
+            for chunk in iter(lambda: archive.read(256 * 1024), b""):
+                digest.update(chunk)
+            etag = '"' + digest.hexdigest() + '"'
+            if self.headers.get("If-None-Match") == etag:
+                self.send_response(304)
+                self.send_header("ETag", etag)
+                self.end_headers()
+                archive.close()
+                return None
+            self.send_response(200)
+            self.send_header("ETag", etag)
+            self.send_header("Content-Type", "application/zip")
+            self.send_header("Content-Length", str(archive.tell()))
+            self.end_headers()
+            archive.seek(0)
+            return archive
+        except Exception:
+            archive.close()
+            raise
+
     def end_headers(self):
         for name, value in CROSS_ORIGIN_HEADERS.items():
             self.send_header(name, value)

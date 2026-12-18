@@ -120,8 +120,9 @@ const launchRoute = (() => {
 		timer = setInterval(updateTime, 100)
 	}
 
-	function project(saved) {
+	function project(saved, cached) {
 		hasModule = saved
+		if (cached) loadDetail.textContent = 'game.zip · 缓存命中'
 		if (hasModule) {
 			path = direct
 			render(performance.now())

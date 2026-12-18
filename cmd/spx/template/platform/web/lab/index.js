@@ -1250,13 +1250,25 @@ function handleGameTermination(crashed, code) {
 	}
 }
 
+// Keep one successful launch in this page. Revalidate the archive even when
+// runweb has replaced the project at the same URL while the game was stopped.
+let cachedArchive = null
+
 async function loadProjectArchive(zipUrl) {
-	const response = await fetch(zipUrl)
+	const previous = cachedArchive?.url === zipUrl ? cachedArchive : null
+	const headers = previous?.etag ? { 'If-None-Match': previous.etag } : {}
+	const response = await fetch(zipUrl, { cache: 'no-store', headers })
+	if (response.status === 304 && previous?.etag) return previous
 	if (!response.ok) {
 		throw new Error(`failed to load game package: ${response.status}`)
 	}
-	const zipped = await response.arrayBuffer()
-	return fflate.unzipSync(new Uint8Array(zipped))
+	const etag = response.headers.get('ETag')
+	const zipped = new Uint8Array(await response.arrayBuffer())
+	// Static exports can be served without validators. Compare the actual
+	// archive in that case, never just the URL, timestamp or size.
+	if (!etag && previous?.bytes?.length === zipped.length &&
+			zipped.every((value, i) => value === previous.bytes[i])) return previous
+	return { url: zipUrl, etag, bytes: etag ? null : zipped, files: fflate.unzipSync(zipped) }
 }
 
 async function startProject(zipUrl, startOptions = {}) {
@@ -1272,8 +1284,10 @@ async function startProject(zipUrl, startOptions = {}) {
 	let run = null
 	try {
 		await finalizeActiveCaptureSession()
-		const unzipped = await loadProjectArchive(zipUrl)
-		launchRoute.project(Object.hasOwn(unzipped, 'game.wasm'))
+		const archive = await loadProjectArchive(zipUrl)
+		const unzipped = archive.files
+		launchRoute.project(Object.hasOwn(unzipped, 'game.wasm'), archive === cachedArchive)
+		cachedArchive = null
 		const project = parseCaptureProject(unzipped)
 		const launch = await createLaunchPlan(startOptions, project)
 		beginCaptureSession(project, launch.captureMode)
@@ -1283,8 +1297,10 @@ async function startProject(zipUrl, startOptions = {}) {
 			captureSession: captureState.session,
 		}
 		runtimeState.activeRun = run
-		await startProjectSession(unzipped, launch.runnerOptions, run.captureSession)
+		const image = await startProjectSession(unzipped, launch.runnerOptions, run.captureSession)
 		if (runtimeState.activeRun === run && runtimeState.phase === 'starting') {
+			if (image) unzipped['game.wasm'] = image
+			cachedArchive = archive
 			runtimeState.phase = 'running'
 			launchRoute.mark('started')
 			const input = launch.runnerOptions.input
@@ -1326,7 +1342,7 @@ async function startProjectSession(unzipped, startOptions, captureSession) {
 			files[path] = { lastModified: Date.now(), content: data.buffer }
 		}
 	}
-	await runnerWindow.initGame(files)
+	const image = await runnerWindow.initGame(files)
 	// A stopped compiler also resolves initGame. Never launch it or clear
 	// an existing recording baseline for an interrupted session.
 	if (runtimeState.phase !== 'starting' || runtimeState.activeRun?.captureSession !== captureSession) return
@@ -1334,6 +1350,7 @@ async function startProjectSession(unzipped, startOptions, captureSession) {
 	await prepareBaselineCaptureTarget(captureState.rootHandle, captureSession)
 	syncCaptureHost()
 	await runnerWindow.startGame(startOptions)
+	return image
 }
 
 function resolveAIEndpointParam(value) {

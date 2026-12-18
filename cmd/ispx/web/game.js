@@ -298,7 +298,7 @@ class GameRunner {
 
     async initGame(files) {
         await profiler.profile('updateEngineFiles', () => this.updateEngineFiles(files));
-        await profiler.profile('buildGame', () => this.buildGame(files));
+        return profiler.profile('buildGame', () => this.buildGame(files));
     }
 
     updateEngineFiles(files) {
@@ -359,6 +359,7 @@ class GameRunner {
         const stage = (name, at) => window.dispatchEvent(new CustomEvent('spx-build-stage', {
             detail: { stage: name, at },
         }));
+        let compiledImage;
         if (compiler && !Object.hasOwn(nonAssetFiles, 'game.wasm')) {
             const controller = this.compilerAbort = new AbortController();
             try {
@@ -375,6 +376,7 @@ class GameRunner {
                     },
                 });
                 nonAssetFiles['game.wasm'] = image;
+                compiledImage = image;
                 stage('compiled');
             } catch (error) {
                 if (controller.signal.aborted) return;
@@ -387,6 +389,8 @@ class GameRunner {
         const result = window.ispx_build(nonAssetFiles);
         if (result instanceof Error) throw result;
         if (compiler) stage('prepared');
+        // The page owns the archive and can reuse the image after a successful start.
+        return compiledImage;
     }
 
     async startGame(inputSession) {

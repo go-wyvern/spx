@@ -38,10 +38,86 @@ async function lab() {
     })
     ctx.window = ctx
     for (const script of ['lab/route.js', 'lab/index.js']) vm.runInContext(web(script), ctx)
-    ctx.loadProjectArchive = async () => ({ 'main.spx': new Uint8Array() })
+    const requests = []
+    const archive = { bytes: [1], etag: '"v1"', unzips: 0 }
+    ctx.fetch = async (url, { headers, cache }) => {
+        assert.equal(cache, 'no-store')
+        const tag = headers['If-None-Match']
+        requests.push([url, tag])
+        if (tag && tag === archive.etag) return { status: 304, ok: false }
+        return {
+            ok: true, status: 200, headers: { get: () => archive.etag },
+            arrayBuffer: async () => Uint8Array.from(archive.bytes).buffer,
+        }
+    }
+    ctx.fflate = { unzipSync(bytes) {
+        archive.unzips++
+        return { 'main.spx': bytes }
+    } }
     await ctx.initializeRuntime()
-    return { ctx, nodes, runner, stage, steps, clock }
+    return { ctx, nodes, runner, stage, steps, clock, archive, requests }
 }
+
+test('Stop and Start revalidate game.zip and reuse only its successful module', async () => {
+    const { ctx, runner, nodes, steps, archive, requests, stage } = await lab()
+    const builds = []
+    runner.initGame = async files => {
+        if (files['game.wasm']) {
+            assert.equal(new Uint8Array(files['game.wasm'].content)[0], 11)
+            return
+        }
+        const source = new Uint8Array(files['main.spx'].content)[0]
+        builds.push(source)
+        for (const key of ['compile', 'ready', 'go', 'ssa', 'ir', 'compiled', 'prepared']) stage(key)
+        return new Uint8Array([source + 10])
+    }
+    const run = async (cached, url = '/game.zip') => {
+        await ctx.startProject(url, { input: null })
+        assert.equal(steps.filter(s => s.dataset.state === 'skipped').length, cached ? 4 : 0)
+        assert.equal(nodes.loadDetail.textContent.includes('缓存命中'), cached)
+        await ctx.stopGame()
+    }
+    await run(false)
+    await run(true)
+    assert.equal(archive.unzips, 1)
+    archive.etag = '"v2"'
+    archive.bytes = [2]
+    await run(false)
+    await run(false, '/second.zip')
+    assert.deepEqual(requests, [['/game.zip', undefined], ['/game.zip', '"v1"'],
+        ['/game.zip', '"v1"'], ['/second.zip', undefined]])
+    assert.deepEqual(builds, [1, 2, 2])
+})
+
+test('servers without validators reuse identical ZIPs but not same-size edits', async () => {
+    const { ctx, runner, archive } = await lab()
+    archive.etag = null
+    const modules = []
+    runner.initGame = async files => {
+        modules.push(Object.hasOwn(files, 'game.wasm'))
+        return new Uint8Array([7])
+    }
+    for (const value of [1, 1, 2]) {
+        archive.bytes = [value]
+        await ctx.startGame({ input: null })
+        await ctx.stopGame()
+    }
+    assert.equal(archive.unzips, 2)
+    assert.deepEqual(modules, [false, true, false])
+})
+
+test('a failed start cannot publish the freshly compiled image', async () => {
+    const { ctx, runner, requests } = await lab()
+    runner.initGame = async files => {
+        assert.equal(files['game.wasm'], undefined)
+        return new Uint8Array([7])
+    }
+    runner.startGame = async () => { throw Error('bad module') }
+    await assert.rejects(ctx.startGame({ input: null }), /bad module/)
+    runner.startGame = async () => {}
+    await ctx.startGame({ input: null })
+    assert.deepEqual(requests, [['/game.zip', undefined], ['/game.zip', undefined]])
+})
 
 test('Stop during compilation cannot launch the cancelled game or clear the recording baseline', async () => {
     const { ctx, runner, nodes, stage } = await lab()
@@ -71,7 +147,7 @@ test('Stop during compilation cannot launch the cancelled game or clear the reco
 })
 
 test('a failed build can be retried, then a saved module skips compilation on the next start', async () => {
-    const { ctx, runner, nodes, stage, steps } = await lab()
+    const { ctx, runner, nodes, stage, steps, archive } = await lab()
     runner.initGame = async () => {
         stage('compile')
         stage('ready')
@@ -84,7 +160,8 @@ test('a failed build can be retried, then a saved module skips compilation on th
 
     assert.doesNotMatch(web('index.html'), /routeMode/)
     for (const saved of [false, true, false]) {
-        ctx.loadProjectArchive = async () => saved
+        archive.etag = saved ? '"saved"' : '"source"'
+        ctx.fflate.unzipSync = () => saved
             ? { 'main.spx': new Uint8Array(), 'game.wasm': new Uint8Array([1]) }
             : { 'main.spx': new Uint8Array(), 'assets/game.wasm': new Uint8Array([1]) }
         runner.initGame = async () => {
@@ -116,7 +193,7 @@ test('a failed build can be retried, then a saved module skips compilation on th
 
 test('a saved game times only loading and startup, even without runner events', async () => {
     const { ctx, runner, nodes, steps, clock } = await lab()
-    ctx.loadProjectArchive = async () => ({ 'game.wasm': new Uint8Array([1]) })
+    ctx.fflate.unzipSync = () => ({ 'game.wasm': new Uint8Array([1]) })
     runner.initGame = async () => {
         assert.equal(steps.filter(step => step.dataset.state === 'skipped').length, 4)
         clock.ms = 75

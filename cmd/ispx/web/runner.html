@@ -209,7 +209,7 @@
 
 		window.initGame = async (files) => {
 			if (gameRunner == null) throw new Error("Engine is not initialized; call initEngine first")
-			await gameRunner.InitGame(files)
+			return gameRunner.InitGame(files)
 		}
 
 		async function captureScreenshot() {

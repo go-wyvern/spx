@@ -344,7 +344,7 @@ async function newSplitRunner() {
     return { context, runner, stages, builds }
 }
 
-test('split runtime compiles the current source on every build and passes the resulting bytes to ispx', async () => {
+test('split runtime returns the compiled image without mutating the source files', async () => {
     const { context, runner, stages, builds } = await newSplitRunner()
     const files = {
         'assets/data.png': { content: [5] }, 'assets/index.json': { content: [1] },
@@ -359,9 +359,11 @@ test('split runtime compiles the current source on every build and passes the re
         assert.equal(signal.aborted, false)
         return { image: args[0]['main.spx'] }
     }
-    await runner.InitGame(files)
+    const first = await runner.InitGame(files)
     files['main.spx'].content = [7]
-    await runner.InitGame(files)
+    const second = await runner.InitGame(files)
+    assert.equal(first, builds[0]['game.wasm'])
+    assert.equal(second, builds[1]['game.wasm'])
     assert.equal(files['game.wasm'], undefined)
     assert.deepEqual(builds.map(x => x['game.wasm'][0]), [3, 7])
     assert.deepEqual(stages, ['compile', 'compiled', 'prepared', 'compile', 'compiled', 'prepared'])
