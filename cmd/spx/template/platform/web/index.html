@@ -53,12 +53,14 @@
 			</div>
 		</header>
 		<ol id="primaryFlow" aria-label="启动步骤和相邻步骤耗时">
-			<li data-stage="start"><strong>启动</strong><small>Start</small></li>
-			<li data-stage="files"><span>—</span><strong>读取项目</strong><small>game.zip</small></li>
-			<li data-stage="compile" hidden><span>—</span><strong>开始编译</strong><small>Web Worker</small></li>
-			<li data-stage="compiled" hidden><span>—</span><strong>编译完成</strong><small>game.wasm</small></li>
-			<li data-stage="prepared"><span>—</span><strong>装载完成</strong><small>initGame</small></li>
-			<li data-stage="started"><span>—</span><strong>游戏启动</strong><small>startGame</small></li>
+			<li data-stage="start"><strong>Start</strong></li>
+			<li data-stage="ready"><span>—</span><strong>加载游戏</strong><small id="loadDetail">game.zip</small></li>
+			<li data-stage="coarse" hidden><span>—</span><strong>编译游戏</strong><small>Web Worker</small></li>
+			<li data-stage="go" hidden><span>—</span><strong>XGo → Go</strong><small>生成 Go 源码</small></li>
+			<li data-stage="ssa" hidden><span>—</span><strong>Go → Go SSA</strong><small>类型检查与 SSA 构建</small></li>
+			<li data-stage="ir" hidden><span>—</span><strong>Go SSA → LLVM IR</strong><small>LLGo</small></li>
+			<li data-stage="compiled" hidden><span>—</span><strong>LLVM IR → game.wasm</strong><small>LLVM · LLD · Asyncify</small></li>
+			<li data-stage="started"><span>—</span><strong>运行游戏</strong><small>浏览器 WebAssembly</small></li>
 		</ol>
 	</section>
 

@@ -1057,7 +1057,7 @@ function bindRunnerLifecycleEvents() {
 			runtimeState.phase = 'starting'
 			renderRuntimeControls()
 		}
-		launchRoute.mark(stage)
+		launchRoute.mark(stage, event.detail.at)
 	})
 	runnerWindow.onGameError((msg) => {
 		launchRoute.finish('failed', '游戏运行出错')

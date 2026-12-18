@@ -2,7 +2,7 @@
 
 ## 5.11 · 普通 Web 模式
 
-`spx runweb` 和 `spx exportweb` 使用 [LLGo 5.10](https://github.com/go-wyvern/llgo/commit/dc67e50373152423b15cfa0791b374ccd3652849)。CLI 创建网页环境并打包项目，网页根据项目根目录是否有 `game.wasm` 选择执行路径。只加载可信项目。
+`spx runweb` 和 `spx exportweb` 使用 [带编译进度回调的 LLGo 5.10](https://github.com/go-wyvern/llgo/commit/d4eef46d2455f24bc430c63bcdda1e66ad340252)。CLI 创建网页环境并打包项目，网页根据项目根目录是否有 `game.wasm` 选择执行路径。只加载可信项目。
 
 | 项目内容 | 点击 Start 后的行为 |
 | --- | --- |
@@ -11,9 +11,40 @@
 
 两条路径都通过 `ispx.Run` 和 `interp.Context.Run` 加载动态模块。游戏和运行宿主共享线性内存、函数表与 Go 运行时。编译 Worker 的堆单独分配。Godot 使用自己的 `engine.wasm`。
 
+### 启动流程与计时
+
+普通 Web 运行页把 Start 作为计时起点。编译宿主通过 `Go.compileInWorker({onProgress})` 报告实际完成的阶段。时间戳来自 Worker 的单调时钟，页面对齐两边的时间原点，按相邻节点的时间差画箭头。编译前可见的引擎、运行宿主预热时间单独统计。
+
+| 步骤 | 结束点 | 计入的工作 |
+| --- | --- | --- |
+| 1. 加载游戏 | Worker 的 `ready` | 获取、解压 `game.zip`，准备项目资源，启动临时编译 Worker，直到即将调用 `ispx_build` |
+| 2. XGo → Go | `go` | `ispx.BuildFS` 读取项目，XGo 生成 Go 源码，LLGo 初步校验主包入口 |
+| 3. Go → Go SSA | `ssa` | `CheckPackage` 解析和检查类型，`BuildSSA` 构建 Go 的静态单赋值表示 |
+| 4. Go SSA → LLVM IR | `ir` | `jsnative.Lower` 生成 LLVM IR，处理调用约定、类型与宿主符号 |
+| 5. LLVM IR → game.wasm | `compileInWorker` 成功返回 | LLVM 优化、Wasm 目标代码生成、LLD 链接、Asyncify 挂起支持、模块交接和终止 Worker |
+| 6. 运行游戏 | `startGame` 返回 | 运行宿主接收模块与资源，调用 `ispx_start` 启动游戏。游戏脚本异步执行，首次脚本更新和画面显示可能更晚 |
+
+根目录已有 `game.wasm` 时，只显示第 1、6 步。此时第 1 步计到运行宿主装载项目完成，整个过程不会启动编译 Worker。旧加载器缺少阶段时间戳时，页面合并显示编译耗时。
+
+### 谁运行 game.wasm
+
+`ispx.Run` 调用 `interp.Context.Run`。对动态 Wasm 模块，LLGo 加载器用 `WebAssembly.Module` 和 `WebAssembly.Instance` 建立游戏实例，解析宿主导入并应用重定位。LLGo 通过共享函数表调用 `main.init` 与 `main.main`。LLVM 负责生成 Wasm，浏览器负责执行，例如 [Chrome 的 V8 编译流程](https://v8.dev/docs/wasm-compilation-pipeline)。同一套预编译宿主向脚本提供 SPX 方法、运行时和 GC。游戏模块需要匹配的宿主，无法作为独立网页启动。
+
+`cmd/ispx` 使用 `interp.JIT`，普通 `runweb` 的轻量运行宿主只执行动态模块。需要 LLVM 解释器时，使用下文的完整宿主并传入兼容的 LLVM IR 文本或 bitcode。`interp.Interpreter` 让 `Compile` 产生可解释的 IR，`Run` 按产物内容选执行路径。动态模块加载失败时直接报错。
+
+### 哪些内容已经预编译
+
+安装时 `build.sh --split` 将 SPX 等固定包编入宿主，使用 `llihost` 生成注册代码，并通过 `wasmimports` 把类型信息打包为 `imports.zip`，嵌入编译宿主。每次启动的 Worker 从现成元数据恢复导入包。Go SSA 只为游戏主包构建函数体，游戏特有的方法包装和类型适配仍需生成。运行时动态链接既有宿主实现。
+
+- 修改脚本后，移出根目录的 `game.wasm` 再运行 `spx runweb`。源码模式每次 Start 都会重新编译游戏。
+- 只替换图片、音频等不改变生成代码的资源时，可以保留匹配的 `game.wasm` 并重新打包资源。修改参与编译的配置、宿主依赖或工具链时要重新生成模块。
+- 目前没有按内容自动缓存。项目根目录的 `game.wasm` 始终优先，哪怕源码更新也不会自动失效。
+
 ### 安装一次
 
-准备 Go 1.27、LLVM、Emscripten 和与 LLGo 配套的 Binaryen。按 [LLGo 构建说明](https://github.com/go-wyvern/llgo/blob/dc67e50373152423b15cfa0791b374ccd3652849/benchmark/wasm/lli/README.md) 的 4.2、5.2、5.8 节构建相同提交的 CLI、WASI 静态库和 `llvm-wasm` 绑定。使用绝对路径设置 `LLGO_ROOT`，把 CLI 放入 PATH 或指定 `LLGO`。在 SPX 仓库根目录执行
+从旧版升级时需用上述 LLGo 提交重新构建 LLGo CLI，再更新 SPX CLI、运行宿主、编译宿主及各自的 JS 加载器。只替换 `spx` 命令会继续使用已安装的旧宿主，页面可能只显示整段编译耗时。
+
+准备 Go 1.27、LLVM、Emscripten 和与 LLGo 配套的 Binaryen。按 [LLGo 构建说明](https://github.com/go-wyvern/llgo/blob/d4eef46d2455f24bc430c63bcdda1e66ad340252/benchmark/wasm/lli/README.md) 的 4.2、5.2、5.8 节构建相同提交的 CLI、WASI 静态库和 `llvm-wasm` 绑定。使用绝对路径设置 `LLGO_ROOT`，把 CLI 放入 PATH 或指定 `LLGO`。在 SPX 仓库根目录执行
 
 ```sh
 export GOWORK=off

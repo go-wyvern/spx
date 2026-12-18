@@ -367,6 +367,27 @@ test('split runtime compiles the current source on every build and passes the re
     assert.deepEqual(stages, ['compile', 'compiled', 'prepared', 'compile', 'compiled', 'prepared'])
 })
 
+test('worker timestamps reach the page, but only the runner announces completion', async () => {
+    const { context, runner } = await newSplitRunner()
+    const events = []
+    context.dispatchEvent = e => {
+        if (e.type === 'spx-build-stage') events.push([e.detail.stage, e.detail.at])
+    }
+    context.Go.compileInWorker = async ({ onProgress }) => {
+        onProgress('ready', 105.5)
+        onProgress('go', 130)
+        onProgress('ssa', 191)
+        onProgress('ir', 399)
+        onProgress('compiled', 453)
+        return { image: new Uint8Array([7]) }
+    }
+    await runner.InitGame({ 'main.spx': { content: [3] } })
+    assert.deepEqual(events, [
+        ['compile', undefined], ['ready', 105.5], ['go', 130], ['ssa', 191],
+        ['ir', 399], ['compiled', undefined], ['prepared', undefined],
+    ])
+})
+
 test('a root module bypasses the compiler even alongside scripts, without fallback on an invalid image', async () => {
     const { context, runner, stages, builds } = await newSplitRunner()
     context.Go.compileInWorker = () => assert.fail('unexpected compiler')

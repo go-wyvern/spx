@@ -213,7 +213,8 @@ button:focus-visible {
 #primaryFlow li {
 	--line: #646b70;
 	position: relative;
-	flex: 1 0 114px;
+	flex: 1 0 152px;
+	white-space: nowrap;
 	color: var(--muted);
 	text-align: center;
 }
@@ -245,6 +246,14 @@ button:focus-visible {
 	font-weight: bold;
 	border: 2px solid var(--line);
 	border-radius: 50%;
+}
+
+#primaryFlow [data-stage="start"] {
+	font-size: 12px;
+}
+
+#primaryFlow [data-stage="start"]::before {
+	transform: scale(.75);
 }
 
 #primaryFlow [data-state="done"]::before {

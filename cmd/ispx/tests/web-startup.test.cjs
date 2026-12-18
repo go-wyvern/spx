@@ -16,7 +16,8 @@ async function lab() {
     element('primaryFlow').children = steps
 
     const events = {}
-    const stage = name => events['spx-build-stage']({ detail: { stage: name } })
+    const clock = { timeOrigin: 1710000000000, ms: 0, now() { return this.ms } }
+    const stage = (name, at) => events['spx-build-stage']({ detail: { stage: name, at } })
     const runner = element('runnerFrame').contentWindow = {
         addEventListener(name, fn) { events[name] = fn },
         onGameError() {}, onGameExit() {}, onEngineCrash() {},
@@ -30,17 +31,16 @@ async function lab() {
         async startGame() { this.starts++ },
         async stopGame() { return { stopped: true } },
     }
-    let now = 0
     const ctx = vm.createContext({
         document: { getElementById: element }, location: { search: '' }, URLSearchParams,
-        performance: { now: () => ++now }, addEventListener() {},
+        performance: clock, addEventListener() {},
         setTimeout() {}, clearTimeout() {}, setInterval() {}, clearInterval() {},
     })
     ctx.window = ctx
     for (const script of ['lab/route.js', 'lab/index.js']) vm.runInContext(web(script), ctx)
     ctx.loadProjectArchive = async () => ({ 'main.spx': new Uint8Array() })
     await ctx.initializeRuntime()
-    return { ctx, nodes, runner, stage, steps }
+    return { ctx, nodes, runner, stage, steps, clock }
 }
 
 test('Stop during compilation cannot launch the cancelled game or clear the recording baseline', async () => {
@@ -51,6 +51,8 @@ test('Stop during compilation cannot launch the cancelled game or clear the reco
     capture.rootHandle = { getDirectoryHandle() { assert.fail('unexpected baseline access') } }
     runner.initGame = () => {
         stage('compile')
+        stage('ready')
+        stage('go')
         building.resolve()
         return aborted.promise
     }
@@ -70,17 +72,21 @@ test('Stop during compilation cannot launch the cancelled game or clear the reco
 
 test('a failed build can be retried, then a saved module skips compilation on the next start', async () => {
     const { ctx, runner, nodes, stage, steps } = await lab()
-    runner.initGame = async () => { stage('compile'); throw Error('bad source') }
+    runner.initGame = async () => {
+        stage('compile')
+        stage('ready')
+        throw Error('bad source')
+    }
     await assert.rejects(ctx.startGame({ input: null }), /bad source/)
     assert.equal(nodes.route.dataset.status, 'failed')
+    assert.equal(steps.find(step => step.dataset.stage === 'go').dataset.state, 'failed')
     assert.equal(nodes.startGameBtn.disabled, false)
 
     for (const saved of [false, true]) {
         ctx.loadProjectArchive = async () => saved ? { 'game.wasm': new Uint8Array() } : {}
         runner.initGame = async () => {
             if (!saved) {
-                stage('compile')
-                stage('compiled')
+                for (const key of ['compile', 'ready', 'go', 'ssa', 'ir', 'compiled']) stage(key)
                 assert.equal(nodes.stopGameBtn.disabled, true)
             }
             stage('prepared')
@@ -89,10 +95,55 @@ test('a failed build can be retried, then a saved module skips compilation on th
         assert.equal(nodes.route.dataset.status, 'done')
         assert.equal(nodes.routeMode.textContent, saved ? '发布模式' : '源码模式')
         const visible = steps.filter(step => !step.hidden)
-        assert.equal(visible.length, saved ? 4 : 6)
+        assert.deepEqual(visible.map(step => step.dataset.stage), saved
+            ? ['start', 'ready', 'started']
+            : ['start', 'ready', 'go', 'ssa', 'ir', 'compiled', 'started'])
         assert.ok(visible.every(step => step.dataset.state === 'done'))
         assert.ok(visible.slice(1).every(step => nodes[step.dataset.stage].textContent.endsWith(' ms')))
         await ctx.stopGame()
     }
     assert.equal(runner.starts, 2)
+})
+
+test('Worker timestamps exclude delivery delay and all six intervals add up to startGame return', async () => {
+    const { ctx, runner, nodes, stage, steps, clock } = await lab()
+    runner.initGame = async () => {
+        clock.ms = 25
+        stage('compile')
+        assert.equal(steps.find(s => s.dataset.stage === 'ready').dataset.state, 'busy')
+        assert.equal(steps.find(s => s.dataset.stage === 'go').dataset.state, 'pending')
+        // Stage events reach the parent long after the actual measurements.
+        clock.ms = 710
+        for (const [key, ms] of [['ready', 100], ['go', 125], ['ssa', 250], ['ir', 450]]) {
+            stage(key, clock.timeOrigin + ms)
+        }
+        clock.ms = 810
+        stage('compiled')
+        clock.ms = 830
+        stage('prepared')
+    }
+    runner.startGame = async () => { clock.ms = 900 }
+    await ctx.startGame({ input: null })
+    const values = ['ready', 'go', 'ssa', 'ir', 'compiled', 'started'].map(key => nodes[key].textContent)
+    assert.deepEqual(values, ['100.0 ms', '25.0 ms', '125.0 ms', '200.0 ms', '360.0 ms', '90.0 ms'])
+    assert.equal(nodes.routeTotal.textContent, '900.0 ms')
+})
+
+test('old or incomplete compiler event streams report one aggregate, other runners need no events', async () => {
+    const { ctx, runner, nodes, stage, steps, clock } = await lab()
+    for (const events of [['compile', 'compiled'], ['compile', 'ready', 'go', 'compiled'], []]) {
+        runner.initGame = async () => {
+            for (const key of events) {
+                clock.ms += 10
+                stage(key)
+            }
+        }
+        await ctx.startGame({ input: null })
+        assert.equal(nodes.route.dataset.status, 'done')
+        assert.deepEqual(steps.filter(s => !s.hidden).map(s => s.dataset.stage), events.length
+            ? ['start', 'ready', 'coarse', 'started']
+            : ['start', 'ready', 'started'])
+        if (events.length) assert.equal(nodes.coarse.textContent, events.length === 2 ? '10.0 ms' : '20.0 ms')
+        await ctx.stopGame()
+    }
 })

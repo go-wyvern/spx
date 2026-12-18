@@ -40,6 +40,6 @@ replace github.com/goplus/spx/v4 => ../..
 replace golang.org/x/tools => github.com/xgo-dev/tools v0.51.1
 
 // Use the lli fork for interp and its matching runtime until they land upstream.
-replace github.com/xgo-dev/llgo v1.0.11-0.20261215082912-69f9169c445f => github.com/go-wyvern/llgo v0.0.0-20261218081532-dc67e5037315
+replace github.com/xgo-dev/llgo v1.0.11-0.20261215082912-69f9169c445f => github.com/go-wyvern/llgo v0.0.0-20261218092228-d4eef46d2455
 
-replace github.com/xgo-dev/llgo/runtime v0.0.0-20261215082912-69f9169c445f => github.com/go-wyvern/llgo/runtime v0.0.0-20261218081532-dc67e5037315
+replace github.com/xgo-dev/llgo/runtime v0.0.0-20261215082912-69f9169c445f => github.com/go-wyvern/llgo/runtime v0.0.0-20261218092228-d4eef46d2455

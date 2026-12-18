@@ -356,7 +356,9 @@ class GameRunner {
 
         // runweb pairs a small runtime with an optional, disposable compiler.
         // Other embeddings can still build in a single compiler-enabled host.
-        const stage = name => window.dispatchEvent(new CustomEvent('spx-build-stage', { detail: { stage: name } }));
+        const stage = (name, at) => window.dispatchEvent(new CustomEvent('spx-build-stage', {
+            detail: { stage: name, at },
+        }));
         if (compiler && !Object.hasOwn(nonAssetFiles, 'game.wasm')) {
             const controller = this.compilerAbort = new AbortController();
             try {
@@ -365,6 +367,12 @@ class GameRunner {
                     loader: compiler.loader, wasm: compiler.wasm,
                     entry: 'ispx_build', args: [nonAssetFiles],
                     signal: controller.signal, timeoutMs: 240000,
+                    onProgress(name, at) {
+                        // Only the runner can mark a completed build or change the Stop state.
+                        if (!controller.signal.aborted && ['ready', 'go', 'ssa', 'ir'].includes(name)) {
+                            stage(name, at);
+                        }
+                    },
                 });
                 nonAssetFiles['game.wasm'] = image;
                 stage('compiled');
