@@ -144,16 +144,7 @@ func (cmd *CmdTool) buildWebBundle(mode string) error {
 		return err
 	}
 
-	output, err := util.OutputCommand(util.CommandOptions{Dir: cmd.TargetDir}, "go", "env", "GOROOT")
-	if err != nil {
-		return fmt.Errorf("failed to get GOROOT: %w", err)
-	}
-	goroot := strings.TrimSpace(string(output))
-	wasmExecPath := filepath.Join(goroot, "lib", "wasm", "wasm_exec.js")
-	if err := fileutil.CopyFile(wasmExecPath, filepath.Join(cmd.WebDir, "go.wasm.exec.js")); err != nil {
-		return fmt.Errorf("failed to copy wasm_exec.js: %w", err)
-	}
-	if err := pack.PackProject(cmd.TargetDir, filepath.Join(cmd.WebDir, "game.zip")); err != nil {
+	if err := cmd.packWebGame(mode); err != nil {
 		return err
 	}
 	if err := cmd.writeWebLogicAssets(mode); err != nil {
@@ -172,6 +163,47 @@ func (cmd *CmdTool) buildWebBundle(mode string) error {
 		return os.RemoveAll(filepath.Join(cmd.WebDir, "lab"))
 	}
 	return nil
+}
+
+// LLGo generates a loader specific to each host. Keep the compiler and
+// its loader separate from the runtime and omit both for saved games.
+func llgoWebFiles(precompiled bool) []string {
+	files := []string{"wasm_exec.js"}
+	if !precompiled {
+		files = append(files, "compiler/ispx.wasm", "compiler/wasm_exec.js")
+	}
+	return files
+}
+
+func (cmd *CmdTool) packWebGame(mode string) error {
+	archive := filepath.Join(cmd.WebDir, "game.zip")
+	if mode == webNormalMode {
+		precompiled, err := pack.PackWebProject(cmd.TargetDir, archive)
+		if err != nil {
+			return err
+		}
+		for _, name := range llgoWebFiles(precompiled) {
+			src := filepath.Join(cmd.GoBinPath, "ispx-wasm", name)
+			if name == "wasm_exec.js" {
+				name = "go.wasm.exec.js"
+			}
+			if err := fileutil.CopyFile(src, filepath.Join(cmd.WebDir, name)); err != nil {
+				return fmt.Errorf("failed to copy LLGo Web asset %s (reinstall the LLGo web runtime using cmd/spx/install.sh --web): %w", src, err)
+			}
+		}
+		return nil
+	}
+
+	output, err := util.OutputCommand(util.CommandOptions{Dir: cmd.TargetDir}, "go", "env", "GOROOT")
+	if err != nil {
+		return fmt.Errorf("failed to get GOROOT: %w", err)
+	}
+	goroot := strings.TrimSpace(string(output))
+	wasmExecPath := filepath.Join(goroot, "lib", "wasm", "wasm_exec.js")
+	if err := fileutil.CopyFile(wasmExecPath, filepath.Join(cmd.WebDir, "go.wasm.exec.js")); err != nil {
+		return fmt.Errorf("failed to copy wasm_exec.js: %w", err)
+	}
+	return pack.PackProject(cmd.TargetDir, archive)
 }
 
 func renameWebEntryPage(dir string) error {

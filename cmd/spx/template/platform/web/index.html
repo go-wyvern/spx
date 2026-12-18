@@ -3,7 +3,7 @@
 <head>
 	<meta charset="utf-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, user-scalable=no">
-	<title>XGo Builder</title>
+	<title>SPX Web</title>
 	<link rel="stylesheet" href="lab/index.css">
 	<script src="fflate.js"></script>
 </head>
@@ -12,15 +12,15 @@
 		<div class="toolbar-group toolbar-run-controls" role="group" aria-label="Game controls">
 			<span class="toolbar-group-label">Game</span>
 			<div class="toolbar-group-body">
-				<button id="startGameBtn" class="toolbar-primary-action">Start</button>
-				<button id="stopGameBtn">Stop</button>
+				<button id="startGameBtn" disabled class="toolbar-primary-action">Start</button>
+				<button id="stopGameBtn" disabled>Stop</button>
 			</div>
 		</div>
 		<div class="toolbar-group toolbar-session-controls" role="group" aria-label="Input and capture controls">
 			<span class="toolbar-group-label">Input &amp; Capture</span>
 			<div class="toolbar-group-body">
-				<button id="inputModeBtn" class="toolbar-mode-action" title="Switch input mode">Normal</button>
-				<button id="selectCaptureDirBtn">Choose Folder</button>
+				<button id="inputModeBtn" disabled class="toolbar-mode-action" title="Switch input mode">Normal</button>
+				<button id="selectCaptureDirBtn" disabled>Choose Folder</button>
 				<button id="refreshCompareBtn">Refresh</button>
 				<span id="inputModeStatus" class="toolbar-status" hidden></span>
 				<span id="captureStatus" class="toolbar-status">Output · Downloads</span>
@@ -42,12 +42,30 @@
 		<div id="tab-loader"></div>
 		<div id="tab-game" hidden></div>
 	</div>
-	<section class="control-group">
-		<h2>Test Animation</h2>
-		<div class="animation-container"><div class="animation-box"></div></div>
+	<section id="route" lang="zh-CN" aria-label="游戏启动流程" data-status="warming">
+		<header class="route-heading">
+			<h1>SPX Web</h1>
+			<span id="routeMode" hidden></span>
+			<span id="routeState" role="status">正在预热引擎与宿主…</span>
+			<div class="durations">
+				<span>引擎与宿主预热 <b id="preloadTime">—</b></span>
+				<span title="从 Start 到 startGame 返回，不含引擎预热">启动用时 <b id="routeTotal">—</b></span>
+			</div>
+		</header>
+		<ol id="primaryFlow" aria-label="启动步骤和相邻步骤耗时">
+			<li data-stage="start"><strong>启动</strong><small>Start</small></li>
+			<li data-stage="files"><span>—</span><strong>读取项目</strong><small>game.zip</small></li>
+			<li data-stage="compile" hidden><span>—</span><strong>开始编译</strong><small>Web Worker</small></li>
+			<li data-stage="compiled" hidden><span>—</span><strong>编译完成</strong><small>game.wasm</small></li>
+			<li data-stage="prepared"><span>—</span><strong>装载完成</strong><small>initGame</small></li>
+			<li data-stage="started"><span>—</span><strong>游戏启动</strong><small>startGame</small></li>
+		</ol>
 	</section>
 
-	<iframe id="runnerFrame" src="runner.html" width="480" height="360"></iframe>
+	<div class="game-preview">
+		<iframe id="runnerFrame" src="runner.html" title="Game preview" width="480" height="360"></iframe>
+		<div id="cover" lang="zh-CN" aria-hidden="true">正在预热引擎与宿主…</div>
+	</div>
 	<section class="capture-compare-panel">
 		<div class="capture-compare-header">
 			<h2 class="capture-compare-title">Snapshot Comparison</h2>
@@ -58,6 +76,7 @@
 		</div>
 	</section>
 
+	<script src="lab/route.js"></script>
 	<script src="lab/index.js"></script>
 </body>
 </html>

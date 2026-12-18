@@ -45,7 +45,6 @@ let replayStatusPollTimer = 0
 let replayStatusPollVersion = 0
 
 window.addEventListener('load', () => {
-	animateBox()
 	runUIAction('initialize engine', initializeRuntime)
 })
 
@@ -145,7 +144,7 @@ function renderRuntimeControls() {
 	ui.inputMode.setAttribute('aria-label', `Input mode: ${mode.label}. Click to switch mode.`)
 	ui.inputMode.disabled = !isStopped
 	ui.startGame.disabled = !isStopped
-	ui.stopGame.disabled = runtimeState.phase !== 'running'
+	ui.stopGame.disabled = runtimeState.phase !== 'running' && runtimeState.phase !== 'compiling'
 	ui.captureDirectory.disabled = !isStopped
 	ui.inputModeStatus.textContent = runtimeState.message
 	ui.inputModeStatus.hidden = !runtimeState.message
@@ -156,13 +155,16 @@ renderRuntimeControls()
 
 async function initializeRuntime() {
 	try {
+		const warmup = performance.now()
 		configureRunner()
 		await initEngine()
+		launchRoute.ready(performance.now() - warmup)
 		runtimeState.phase = 'stopped'
 		runtimeState.message = ''
 		runtimeState.isError = false
 		renderRuntimeControls()
 	} catch (error) {
+		launchRoute.finish('failed', '预热失败')
 		runtimeState.phase = 'failed'
 		setRuntimeStatus(`Engine initialization failed: ${error && error.message ? error.message : error}`, true)
 		throw error
@@ -180,21 +182,6 @@ function configureRunner() {
 	}
 	const config = runnerWindow.spxConfigureRunner(overrides)
 	runtimeState.inputMode = config.input.defaultMode
-}
-
-function animateBox() {
-	const box = document.querySelector('.animation-box')
-	if (!box) return
-	const style = window.getComputedStyle(box)
-	if (style.animationName !== 'none') return
-	let position = 0
-	let direction = 1
-	setInterval(() => {
-		if (position >= 250) direction = -1
-		if (position <= 0) direction = 1
-		position += direction * 2
-		box.style.left = `${position}px`
-	}, 20)
 }
 
 const captureState = {
@@ -1044,7 +1031,10 @@ function onProgress(value) {
 }
 
 async function initEngine() {
-	await runnerWindow.initEngine(null, { logLevel: LOG_LEVEL_VERBOSE })
+	await runnerWindow.initEngine(null, {
+		logLevel: LOG_LEVEL_VERBOSE,
+		compiler: { loader: 'compiler/wasm_exec.js', wasm: 'compiler/ispx.wasm' },
+	})
 	bindRunnerLifecycleEvents()
 	syncCaptureHost()
 }
@@ -1058,14 +1048,26 @@ function bindRunnerLifecycleEvents() {
 	runnerWindow.addEventListener('onProgress', (event) => {
 		onProgress(event.detail.progress)
 	})
+	runnerWindow.addEventListener('spx-build-stage', (event) => {
+		const stage = event.detail.stage
+		if (stage === 'compile' && runtimeState.phase === 'starting') {
+			runtimeState.phase = 'compiling'
+			renderRuntimeControls()
+		} else if (stage === 'compiled' && runtimeState.phase === 'compiling') {
+			runtimeState.phase = 'starting'
+			renderRuntimeControls()
+		}
+		launchRoute.mark(stage)
+	})
 	runnerWindow.onGameError((msg) => {
+		launchRoute.finish('failed', '游戏运行出错')
 		console.error('onGameError', msg)
 		if (captureState.session) {
 			captureState.session.canPublishBaselineMarker = false
 		}
 	})
 	runnerWindow.onGameExit((code) => {
-		console.error('onGameExit', code)
+		if (code) console.error('onGameExit', code)
 		handleGameTermination(false, code)
 	})
 	runnerWindow.onEngineCrash((code) => {
@@ -1145,11 +1147,17 @@ async function stopGame() {
 		return { inputReplay: null, stopped: false }
 	}
 	stopReplayStatusPolling()
+	const cancelling = runtimeState.phase === 'compiling'
 	runtimeState.phase = 'stopping'
-	setRuntimeStatus(`Stopping ${run.mode} game...`)
+	setRuntimeStatus(cancelling ? 'Cancelling compilation...' : `Stopping ${run.mode} game...`)
 	runtimeState.stopPromise = (async () => {
 		try {
 			const result = await runnerWindow.stopGame()
+			if (cancelling) {
+				await finalizeCaptureSession(run.captureSession, false)
+				setRuntimeStatus('Compilation cancelled')
+				return result
+			}
 			if (run.mode === 'record') {
 				await saveInputReplayBaseline(result && result.inputReplay, run.captureSession)
 				run.captureSession.inputReplaySaved = true
@@ -1171,6 +1179,7 @@ async function stopGame() {
 			runtimeState.phase = 'stopped'
 			runtimeState.activeRun = null
 			runtimeState.stopPromise = null
+			launchRoute.finish('stopped', cancelling ? '编译已取消' : '已停止')
 			renderRuntimeControls()
 		}
 	})()
@@ -1211,6 +1220,7 @@ function toggleSizeFrame() {
 }
 
 function handleGameTermination(crashed, code) {
+	launchRoute.finish(crashed ? 'failed' : 'stopped', crashed ? '引擎出错' : '已停止')
 	stopReplayStatusPolling()
 	const run = runtimeState.activeRun
 	if (!run) {
@@ -1257,11 +1267,13 @@ async function startProject(zipUrl, startOptions = {}) {
 
 	stopReplayStatusPolling()
 	runtimeState.phase = 'starting'
+	launchRoute.start()
 	setRuntimeStatus('Starting game...')
 	let run = null
 	try {
 		await finalizeActiveCaptureSession()
 		const unzipped = await loadProjectArchive(zipUrl)
+		launchRoute.project(Object.hasOwn(unzipped, 'game.wasm'))
 		const project = parseCaptureProject(unzipped)
 		const launch = await createLaunchPlan(startOptions, project)
 		beginCaptureSession(project, launch.captureMode)
@@ -1274,6 +1286,7 @@ async function startProject(zipUrl, startOptions = {}) {
 		await startProjectSession(unzipped, launch.runnerOptions, run.captureSession)
 		if (runtimeState.activeRun === run && runtimeState.phase === 'starting') {
 			runtimeState.phase = 'running'
+			launchRoute.mark('started')
 			const input = launch.runnerOptions.input
 			const captureHint = input && input.captureKey ? ` · screenshot ${input.captureKey}` : ''
 			const replayHint = run.replayName ? ` ${run.replayName}` : ''
@@ -1281,6 +1294,7 @@ async function startProject(zipUrl, startOptions = {}) {
 			startReplayStatusPolling(run)
 		}
 	} catch (error) {
+		launchRoute.finish('failed', '启动失败')
 		stopReplayStatusPolling()
 		if (run && run.captureSession) {
 			run.captureSession.canPublishBaselineMarker = false
@@ -1301,8 +1315,6 @@ async function startProject(zipUrl, startOptions = {}) {
 
 async function startProjectSession(unzipped, startOptions, captureSession) {
 	runnerWindow.spxIsForceDebugLog = true
-	await prepareBaselineCaptureTarget(captureState.rootHandle, captureSession)
-	syncCaptureHost()
 	configureAIInteraction(unzipped)
 	if (captureState.rootHandle) {
 		updateCaptureStatus(`Output · ${captureState.rootHandle.name} / ${captureSession.projectKey}`)
@@ -1315,6 +1327,12 @@ async function startProjectSession(unzipped, startOptions, captureSession) {
 		}
 	}
 	await runnerWindow.initGame(files)
+	// A stopped compiler also resolves initGame. Never launch it or clear
+	// an existing recording baseline for an interrupted session.
+	if (runtimeState.phase !== 'starting' || runtimeState.activeRun?.captureSession !== captureSession) return
+	launchRoute.mark('prepared')
+	await prepareBaselineCaptureTarget(captureState.rootHandle, captureSession)
+	syncCaptureHost()
 	await runnerWindow.startGame(startOptions)
 }
 

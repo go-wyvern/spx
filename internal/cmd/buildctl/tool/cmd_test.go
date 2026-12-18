@@ -184,6 +184,7 @@ func TestCleanInstalledAssetsRemovesKnownArtifactsOnly(t *testing.T) {
 	toCreate := []string{
 		"spx",
 		"ispx",
+		"ispx-wasm",
 		"ispx.wasm",
 		"runtime.gdextension",
 		"gdspx" + version,
@@ -206,6 +207,7 @@ func TestCleanInstalledAssetsRemovesKnownArtifactsOnly(t *testing.T) {
 	for _, rel := range []string{
 		"spx",
 		"ispx",
+		"ispx-wasm",
 		"ispx.wasm",
 		"runtime.gdextension",
 		"gdspx" + version,

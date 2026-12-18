@@ -111,6 +111,19 @@ Path(sys.argv[sys.argv.index("-o") + 1]).touch()
                 self.assertEqual(self.loader.read_text(), "// llgo-wasm: ispx.wasm\n")
                 self.assertEqual(list(self.root.rglob("*.wasm")), [self.output])
 
+    def test_split_build_keeps_the_two_loaders_with_their_hosts(self):
+        result = self.build("--split")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        compiler, runtime = [json.loads(line)["arguments"] for line in self.log.read_text().splitlines()]
+        for args, directory in ((compiler, self.module / "compiler"), (runtime, self.module)):
+            self.assertEqual(args[args.index("-o") + 1], str(directory / "ispx.wasm"))
+            self.assertEqual((directory / "wasm_exec.js").read_text(), "// llgo-wasm: ispx.wasm\n")
+            self.assertIn("llgo.dylink", args[1])
+        self.assertIn("llgo.wasmcompiler", compiler[1])
+        self.assertNotIn("llgo.wasmcompiler", runtime[1])
+        self.assertNotIn("llgo.lli", runtime[1])
+        self.assertIn("-O3", runtime)
+
     def test_missing_compiler_archive(self):
         self.archive.unlink()
         result = self.build()

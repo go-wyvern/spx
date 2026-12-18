@@ -259,11 +259,21 @@ func (cmd *CmdTool) installRepoWebRuntime(mode string) error {
 	return util.ExecCommand(util.CommandOptions{}, "bash", scriptPath, "--web")
 }
 
+func (cmd *CmdTool) hasGameWasm() bool {
+	info, err := os.Lstat(filepath.Join(cmd.TargetDir, "game.wasm"))
+	return err == nil && info.Mode().IsRegular()
+}
+
 func (cmd *CmdTool) hasInstalledWebRuntimeAssets(mode string) bool {
 	requiredPaths := []string{
 		filepath.Join(cmd.GoBinPath, "ispx"),
 		filepath.Join(cmd.GoBinPath, "ispx.wasm"),
 		filepath.Join(cmd.GoBinPath, "gdspxrt"+cmd.Version+"_web"+mode),
+	}
+	if mode == webNormalMode {
+		for _, name := range llgoWebFiles(cmd.hasGameWasm()) {
+			requiredPaths = append(requiredPaths, filepath.Join(cmd.GoBinPath, "ispx-wasm", name))
+		}
 	}
 	for _, requiredPath := range requiredPaths {
 		if !util.IsFileExist(requiredPath) {

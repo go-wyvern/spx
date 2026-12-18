@@ -1,5 +1,5 @@
 body {
-	background: #333;
+	background: #191b1c;
 	margin: 0;
 	padding: 12px;
 	color: white;
@@ -17,8 +17,8 @@ button:focus-visible {
 	flex-wrap: wrap;
 	gap: 10px 18px;
 	padding: 10px 12px;
-	margin-bottom: 16px;
-	background: #292929;
+	margin-bottom: 12px;
+	background: #252729;
 	border: 1px solid #464646;
 	border-radius: 10px;
 	box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18);
@@ -130,47 +130,205 @@ button:focus-visible {
 	display: none;
 }
 
-#runnerFrame {
+#route {
+	border-radius: 10px;
+	border: 1px solid #45484a;
+	background: #252729;
+	margin-bottom: 12px;
+	font-size: 13px;
+	--accent: #6cdbaf;
+	--muted: #a7afb7;
+}
+
+.route-heading,
+.durations {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 8px 14px;
+}
+
+.route-heading {
+	margin: 0 16px;
+	padding: 12px 0;
+	border-bottom: 1px solid #3b3e41;
+}
+
+.route-heading h1 {
+	margin: 0;
+	font-size: 17px;
+}
+
+#routeMode {
+	padding: 3px 8px;
+	border-radius: 5px;
+	color: #b4d9ff;
+	background: #324152;
+	font-size: 12px;
+}
+
+.durations {
+	margin-left: auto;
+	color: var(--muted);
+	font-size: 12px;
+	font-variant-numeric: tabular-nums;
+}
+
+.durations b {
+	margin-left: 4px;
+	color: white;
+}
+
+#routeTotal,
+[data-status="done"] #routeState {
+	color: var(--accent);
+}
+
+#routeTotal {
+	display: inline-block;
+	min-width: 64px;
+	text-align: right;
+	font-size: 14px;
+}
+
+[data-status="busy"] #routeState {
+	color: #87c8ff;
+}
+
+[data-status="failed"] #routeState {
+	color: #ff9999;
+}
+
+#primaryFlow {
+	display: flex;
+	position: relative;
+	overflow-x: auto;
+	margin: 0;
+	padding: 30px 0 14px;
+	scrollbar-width: thin;
+	scrollbar-color: #5b6267 transparent;
+	list-style: none;
+}
+
+#primaryFlow li {
+	--line: #646b70;
+	position: relative;
+	flex: 1 0 114px;
+	color: var(--muted);
+	text-align: center;
+}
+
+#primaryFlow [data-state="done"] {
+	--line: var(--accent);
+	color: white;
+}
+
+#primaryFlow [data-state="busy"] {
+	--line: #87c8ff;
+	color: var(--line);
+}
+
+#primaryFlow [data-state="failed"] {
+	--line: #ff9999;
+	color: var(--line);
+}
+
+#primaryFlow li::before {
+	content: '';
 	display: block;
-	border: 1px solid #555;
+	box-sizing: border-box;
+	width: 28px;
+	height: 28px;
+	margin: 0 auto 6px;
+	line-height: 24px;
+	font-size: 19px;
+	font-weight: bold;
+	border: 2px solid var(--line);
+	border-radius: 50%;
 }
 
-.control-group {
-	margin-bottom: 20px;
+#primaryFlow [data-state="done"]::before {
+	content: '✓';
+	background: var(--line);
+	color: #153d30;
 }
 
-.animation-container {
-	width: 300px;
-	height: 30px;
-	background-color: #f0f0f0;
+#primaryFlow [data-state="busy"]::before {
+	content: '•';
+	box-shadow: 0 0 0 4px #80bdf51c;
+}
+
+#primaryFlow [data-state="failed"]::before {
+	content: '×';
+}
+
+#primaryFlow small {
+	display: block;
+	margin-top: 4px;
+	color: var(--muted);
+	font-size: 12px;
+}
+
+#primaryFlow span {
+	position: absolute;
+	left: calc(-50% + 22px);
+	right: calc(50% + 22px);
+	bottom: calc(100% - 15px);
+	padding-bottom: 8px;
+	border-bottom: 2px solid var(--line);
+	color: var(--line);
+	white-space: nowrap;
+	font-variant-numeric: tabular-nums;
+}
+
+#primaryFlow span::after {
+	content: '';
+	position: absolute;
+	right: 0;
+	bottom: -5px;
+	width: 6px;
+	height: 6px;
+	border-top: 2px solid var(--line);
+	border-right: 2px solid var(--line);
+	transform: rotate(45deg);
+}
+
+.game-preview {
 	position: relative;
 	overflow: hidden;
-	border-radius: 15px;
-	margin-top: 10px;
-}
-
-.animation-box {
-	width: 50px;
-	height: 20px;
-	background-color: #4CAF50;
-	position: absolute;
-	top: 5px;
-	left: 0;
+	border: 1px solid #45484a;
 	border-radius: 10px;
-	animation: slide 2s infinite alternate ease-in-out;
+	background: #111314;
 }
 
-@keyframes slide {
-	0% {
-		left: 0;
+#runnerFrame {
+	display: block;
+	max-width: 100%;
+	margin: auto;
+	border: none;
+}
+
+#cover:not([hidden]) {
+	position: absolute;
+	inset: 0;
+	display: grid;
+	place-items: center;
+	background: #181a1c;
+	color: #bbc4ca;
+	font-size: 14px;
+}
+
+@media (max-width: 680px) {
+	.durations {
+		margin-left: 0;
 	}
-	100% {
-		left: calc(100% - 50px);
+	.route-heading {
+		margin: 0 10px;
 	}
 }
 
 .capture-compare-panel {
-	margin: 20px 0 0;
+	margin: 12px 0 0;
 	padding: 16px;
 	background: linear-gradient(180deg, #1f1f1f 0%, #171717 100%);
 	border: 1px solid #4a4a4a;

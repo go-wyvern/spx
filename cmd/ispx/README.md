@@ -1,6 +1,10 @@
 # SPX Web interpreter
 
-Build the matching LLGo static compiler archive first, then run
+For `spx runweb`, follow [the split host installation](LLGO.md). The Web
+page compiles source in a temporary Worker or replays a root `game.wasm`
+without downloading a compiler. Both paths use LLGo's paired JS loader.
+
+For a standalone host, build the matching LLGo static compiler archive first, then run
 `bash cmd/ispx/build.sh --base` from the SPX repository root. See
 [the build instructions](LLGO.md) for the required toolchain and paths.
 

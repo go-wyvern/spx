@@ -36,22 +36,48 @@ type archiveEntry struct {
 }
 
 func PackProject(projectDir, dstZipPath string) error {
+	_, err := packProject(projectDir, dstZipPath, false)
+	return err
+}
+
+// PackWebProject reports whether the published archive uses a precompiled
+// LLGo module. Select the compiler assets from the same file snapshot as the
+// archive, even if the project is edited during export.
+func PackWebProject(projectDir, dstZipPath string) (precompiled bool, err error) {
+	return packProject(projectDir, dstZipPath, true)
+}
+
+func packProject(projectDir, dstZipPath string, preferModule bool) (bool, error) {
 	projectRoot, err := openPackRoot(projectDir)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer projectRoot.Close()
 	if err := validatePackDestination(dstZipPath); err != nil {
-		return err
+		return false, err
 	}
 	entries, err := collectProjectEntries(projectDir, dstZipPath)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if err := assets.ValidateLegacy(projectRoot); err != nil {
-		return fmt.Errorf("pack: validate asset indexes: %w", err)
+		return false, fmt.Errorf("pack: validate asset indexes: %w", err)
 	}
 
+	precompiled := preferModule && slices.ContainsFunc(entries, func(e archiveEntry) bool {
+		return e.zipName == "game.wasm" && e.info.Mode().IsRegular()
+	})
+	if precompiled {
+		// Keep resources intact, including assets named like scripts.
+		entries = slices.DeleteFunc(entries, func(e archiveEntry) bool {
+			return !e.info.IsDir() && !strings.Contains(e.zipName, "/") &&
+				(strings.HasSuffix(e.zipName, ".spx") || strings.HasSuffix(e.zipName, ".xgo"))
+		})
+	}
+	return precompiled, writeProjectArchive(projectRoot, dstZipPath, entries)
+}
+
+func writeProjectArchive(projectRoot *os.Root, dstZipPath string, entries []archiveEntry) error {
 	tempName, file, err := createPackOutput(dstZipPath)
 	if err != nil {
 		return err

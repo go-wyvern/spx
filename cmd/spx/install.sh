@@ -184,7 +184,11 @@ mv "$appname" "$gopath_bin_dir/"
 echo "Building ispx..."
 
 if [ "$install_web" -eq 1 ]; then
-    ( cd ../ispx && GOFLAGS="-buildvcs=false" ./build.sh )
+    ( cd ../ispx && GOFLAGS="-buildvcs=false" ./build.sh --split )
+    # Keep LLGo's paired loaders outside ispx/ so release exports can omit the compiler.
+    mkdir -p "$gopath_bin_dir/ispx-wasm/compiler"
+    cp ../ispx/compiler/{ispx.wasm,wasm_exec.js} "$gopath_bin_dir/ispx-wasm/compiler/"
+    cp ../ispx/wasm_exec.js "$gopath_bin_dir/ispx-wasm/"
     cp ../ispx/ispx.wasm "$gopath_bin_dir/"
     # A non-optimized build must not leave a compressed artifact from an older
     # runtime behind. Optimized workflows recreate it after installation.

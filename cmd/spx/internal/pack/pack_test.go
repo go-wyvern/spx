@@ -38,6 +38,38 @@ type packCloseResult struct{ err error }
 
 type packWriteFunc func([]byte) (int, error)
 
+func TestPackWebProjectPrefersOnlyRootGameModule(t *testing.T) {
+	dir := t.TempDir()
+	for name, data := range map[string]string{
+		"main.spx":           "script",
+		"hero.xgo":           "other script",
+		"assets/index.json":  "{}",
+		"assets/game.wasm":   "nested module",
+		"assets/example.spx": "resource",
+	} {
+		writeTestFile(t, filepath.Join(dir, name), data)
+	}
+	output := filepath.Join(t.TempDir(), "game.zip")
+	for _, release := range []bool{false, true} {
+		if release {
+			writeTestFile(t, filepath.Join(dir, "game.wasm"), "saved")
+		}
+		saved, err := PackWebProject(dir, output)
+		if err != nil || saved != release {
+			t.Fatalf("PackWebProject = %t, %v, want release %t", saved, err, release)
+		}
+		snapshot := readZipSnapshot(t, output)
+		if (snapshot.contents["game.wasm"] == "saved") != release || snapshot.contents["assets/game.wasm"] != "nested module" || snapshot.contents["assets/example.spx"] != "resource" {
+			t.Fatalf("wrong module or resources: %v", snapshot.contents)
+		}
+		for _, src := range []string{"main.spx", "hero.xgo"} {
+			if (snapshot.counts[src] != 0) == release {
+				t.Fatalf("source %s in archive %v, release = %t", src, snapshot.counts, release)
+			}
+		}
+	}
+}
+
 func TestPackProjectIncludesResourcesWithinProject(t *testing.T) {
 	tmpDir := t.TempDir()
 	projectDir := filepath.Join(tmpDir, "Game")

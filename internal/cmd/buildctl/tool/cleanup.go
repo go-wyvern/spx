@@ -41,6 +41,7 @@ func cleanInstalledAssets() error {
 		"spx",
 		"spx.exe",
 		"ispx",
+		"ispx-wasm",
 		"ispx.wasm",
 		"ispx.wasm.br",
 		"runtime.gdextension",

@@ -326,3 +326,74 @@ test('failed and exited engines cannot retire their successor', async () => {
     assert.equal(runner.engine, engines[2])
     assert.equal(calls.filter(call => call === 'logic.run').length, 1)
 })
+
+async function newSplitRunner() {
+    const { context, runner } = newRunner('normal')
+    runner.config.compiler = { loader: 'compiler/wasm_exec.js', wasm: 'compiler/ispx.wasm' }
+    const stages = []
+    const builds = []
+    context.AbortController = AbortController
+    context.CustomEvent = class {
+        constructor(type, { detail }) { this.type = type; this.detail = detail }
+    }
+    context.dispatchEvent = e => {
+        if (e.type === 'spx-build-stage') stages.push(e.detail.stage)
+    }
+    await runner.InitEngine()
+    context.ispx_build = files => { builds.push(files) }
+    return { context, runner, stages, builds }
+}
+
+test('split runtime compiles the current source on every build and passes the resulting bytes to ispx', async () => {
+    const { context, runner, stages, builds } = await newSplitRunner()
+    const files = {
+        'assets/data.png': { content: [5] }, 'assets/index.json': { content: [1] },
+        'game.ll': { content: [2] }, 'game.llgo': { content: [2] },
+        'main.spx': { content: [3] }, 'sprite.xgo': { content: [4] },
+    }
+    context.Go.compileInWorker = async ({ loader, wasm, entry, args, signal }) => {
+        assert.equal(loader, 'compiler/wasm_exec.js')
+        assert.equal(wasm, 'compiler/ispx.wasm')
+        assert.equal(entry, 'ispx_build')
+        assert.deepEqual(Object.keys(args[0]).sort(), ['assets/index.json', 'main.spx', 'sprite.xgo'])
+        assert.equal(signal.aborted, false)
+        return { image: args[0]['main.spx'] }
+    }
+    await runner.InitGame(files)
+    files['main.spx'].content = [7]
+    await runner.InitGame(files)
+    assert.equal(files['game.wasm'], undefined)
+    assert.deepEqual(builds.map(x => x['game.wasm'][0]), [3, 7])
+    assert.deepEqual(stages, ['compile', 'compiled', 'prepared', 'compile', 'compiled', 'prepared'])
+})
+
+test('a root module bypasses the compiler even alongside scripts, without fallback on an invalid image', async () => {
+    const { context, runner, stages, builds } = await newSplitRunner()
+    context.Go.compileInWorker = () => assert.fail('unexpected compiler')
+    const files = { 'main.spx': { content: [] }, 'game.wasm': { content: [1, 2] } }
+    await runner.InitGame(files)
+    assert.deepEqual(Array.from(builds[0]['game.wasm']), [1, 2])
+    context.ispx_build = () => vm.runInContext('new Error("bad image")', context)
+    await assert.rejects(runner.InitGame({ 'game.wasm': { content: [] } }), /bad image/)
+    assert.deepEqual(stages, ['prepared'])
+})
+
+test('stop aborts an active compile and a failed compile never runs a previous image', async () => {
+    const { context, runner, builds } = await newSplitRunner()
+    let started
+    const ready = new Promise(resolve => { started = resolve })
+    context.Go.compileInWorker = ({ signal }) => new Promise((resolve, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason))
+        started()
+    })
+    const files = { 'main.spx': { content: [6] } }
+    const pending = runner.InitGame(files)
+    await ready
+    await Promise.all([pending, runner.StopGame()])
+    context.Go.compileInWorker = async () => { throw new Error('compile failed') }
+    await assert.rejects(runner.InitGame(files), /compile failed/)
+    assert.equal(builds.length, 0)
+    context.Go.compileInWorker = async () => ({ image: new Uint8Array([8]) })
+    await runner.InitGame(files)
+    assert.equal(builds.length, 1)
+})

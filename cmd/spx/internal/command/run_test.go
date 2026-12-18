@@ -82,6 +82,7 @@ func TestHasInstalledWebRuntimeAssetsIsModeSpecific(t *testing.T) {
 		t.Fatalf("mkdir webnormal template dir: %v", err)
 	}
 
+	installTestLLGoRuntime(t, goBinPath)
 	cmd := CmdTool{GoBinPath: goBinPath, Version: "2.0.0"}
 	if !cmd.hasInstalledWebRuntimeAssets(webNormalMode) {
 		t.Fatal("hasInstalledWebRuntimeAssets(normal) = false, want true")
@@ -688,6 +689,7 @@ func TestInstallRepoWebRuntimeUsesOnlyMissingAssets(t *testing.T) {
 				}
 			}
 			if scenario == "installed" {
+				installTestLLGoRuntime(t, bin)
 				for _, name := range []string{"ispx", "ispx.wasm", "gdspxrttest_webnormal"} {
 					writeCommandTestFile(t, filepath.Join(bin, name), "installed")
 				}

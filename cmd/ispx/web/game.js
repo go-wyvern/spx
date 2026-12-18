@@ -42,6 +42,7 @@ class GameRunner {
         this.workerMessageManager = new globalThis.WorkerMessageManager();
 
         this.pendingStops = 0;
+        this.compilerAbort = null;
         this.gameLifecycle = null;
         this.logVerbose('Engine mode:', EnginePackMode)
 
@@ -179,6 +180,7 @@ class GameRunner {
 
     async enqueueStop(finishRecording, beforeStop = null) {
         this.pendingStops++;
+        this.compilerAbort?.abort();
         try {
             return await this.enqueue(() => this.stopGame(finishRecording, beforeStop));
         } finally {
@@ -331,24 +333,52 @@ class GameRunner {
         this.projectFilesMeta = nextMeta;
     }
 
-    buildGame(files) {
+    async buildGame(files) {
         if (this.pendingStops > 0) {
             this.logVerbose('Game build skipped: stop requested');
             return;
         }
+        const compiler = this.normalMode && this.config.compiler;
         /** @type {{ [path: string]: Uint8Array }} */
         const nonAssetFiles = {};
         for (const [path, file] of Object.entries(files)) {
+            // The split runtime accepts only dynamic Wasm. A legacy image must
+            // not prevent the compiler's BuildFS from seeing the source.
+            if (compiler && isGameImage(path) && path !== 'game.wasm') continue;
             if (isGameImage(path) || path.endsWith(".spx") || path.endsWith(".xgo") || path.endsWith('.json')) {
                 nonAssetFiles[path] = new Uint8Array(file.content);
             }
         }
-        if (!this.workerMode) {
-            const result = window.ispx_build(nonAssetFiles);
-            if (result instanceof Error) throw result;
-        } else {
+        if (this.workerMode) {
             this.nonAssetFiles = nonAssetFiles;
+            return;
         }
+
+        // runweb pairs a small runtime with an optional, disposable compiler.
+        // Other embeddings can still build in a single compiler-enabled host.
+        const stage = name => window.dispatchEvent(new CustomEvent('spx-build-stage', { detail: { stage: name } }));
+        if (compiler && !Object.hasOwn(nonAssetFiles, 'game.wasm')) {
+            const controller = this.compilerAbort = new AbortController();
+            try {
+                stage('compile');
+                const { image } = await Go.compileInWorker({
+                    loader: compiler.loader, wasm: compiler.wasm,
+                    entry: 'ispx_build', args: [nonAssetFiles],
+                    signal: controller.signal, timeoutMs: 240000,
+                });
+                nonAssetFiles['game.wasm'] = image;
+                stage('compiled');
+            } catch (error) {
+                if (controller.signal.aborted) return;
+                throw error;
+            } finally {
+                this.compilerAbort = null;
+            }
+        }
+        if (this.pendingStops > 0) return;
+        const result = window.ispx_build(nonAssetFiles);
+        if (result instanceof Error) throw result;
+        if (compiler) stage('prepared');
     }
 
     async startGame(inputSession) {

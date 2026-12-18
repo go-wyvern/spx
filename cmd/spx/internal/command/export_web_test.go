@@ -49,6 +49,17 @@ var webExportModes = []struct {
 	{webMiniprogramMode, (*CmdTool).ExportMiniprogram},
 }
 
+func installTestLLGoRuntime(t *testing.T, bin string) {
+	t.Helper()
+	for name, data := range map[string]string{
+		"wasm_exec.js":          "LLGo runtime loader",
+		"compiler/wasm_exec.js": "LLGo compiler loader",
+		"compiler/ispx.wasm":    "compiler wasm",
+	} {
+		writeCommandTestFile(t, filepath.Join(bin, "ispx-wasm", name), data)
+	}
+}
+
 func TestExportWebUsesInstalledRuntimeWithoutProjectBuild(t *testing.T) {
 	projectRoot := t.TempDir()
 	t.Chdir(projectRoot)
@@ -77,7 +88,10 @@ func TestExportWebUsesInstalledRuntimeWithoutProjectBuild(t *testing.T) {
 	} {
 		writeCommandTestFile(t, name, data)
 	}
+	installTestLLGoRuntime(t, binDir)
 	t.Setenv("GOPATH", goPath)
+	// No Go installation or compiler on the machine serving the page.
+	t.Setenv("PATH", t.TempDir())
 	t.Setenv("GODEBUG", os.Getenv("GODEBUG"))
 
 	setTestCommandLine(t, "spx", "exportweb", "--path", projectRoot)
@@ -88,11 +102,14 @@ func TestExportWebUsesInstalledRuntimeWithoutProjectBuild(t *testing.T) {
 	}
 	webDir := filepath.Join(projectRoot, "project", ".builds", "web")
 	for name, want := range map[string]string{
-		"index.html": "<html>runtime</html>",
-		"ispx.wasm":  "interpreter wasm",
-		"base.txt":   "web test base\n",
-		"normal.txt": "web test normal\n",
-		"runner.js":  "interpreter runtime",
+		"index.html":            "<html>runtime</html>",
+		"ispx.wasm":             "interpreter wasm",
+		"base.txt":              "web test base\n",
+		"normal.txt":            "web test normal\n",
+		"runner.js":             "interpreter runtime",
+		"go.wasm.exec.js":       "LLGo runtime loader",
+		"compiler/wasm_exec.js": "LLGo compiler loader",
+		"compiler/ispx.wasm":    "compiler wasm",
 	} {
 		got, err := os.ReadFile(filepath.Join(webDir, name))
 		// Embedded text fixtures can have CRLF line endings on Windows.
@@ -145,6 +162,66 @@ func TestExportWebUsesInstalledRuntimeWithoutProjectBuild(t *testing.T) {
 		if found[name] {
 			t.Fatalf("game.zip contains transient %s", name)
 		}
+	}
+}
+
+func TestExportWebReplaysModuleWithoutCompilerOrSource(t *testing.T) {
+	cmd := newWebExportFixture(t, webNormalMode)
+	if err := cmd.ExportWeb(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Re-export into the same directory. No compiler should be required
+	// or published when a release module replaces the project's scripts.
+	if err := os.RemoveAll(filepath.Join(cmd.GoBinPath, "ispx-wasm", "compiler")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(cmd.TargetDir, "main.spx")); err != nil {
+		t.Fatal(err)
+	}
+	writeCommandTestFile(t, filepath.Join(cmd.TargetDir, "game.wasm"), "saved module")
+	t.Setenv("GOPATH", filepath.Dir(cmd.GoBinPath))
+	t.Setenv("GODEBUG", os.Getenv("GODEBUG"))
+	setTestCommandLine(t, "spx", "exportweb", "--path", cmd.TargetDir)
+	if err := cmd.RunCmd("spx", ".spx", "test", webExportTestFS, "template/project", "project"); err != nil {
+		t.Fatal(err)
+	}
+	if !cmd.hasInstalledWebRuntimeAssets(webNormalMode) {
+		t.Fatal("release should not require installed compiler assets")
+	}
+	if _, err := os.Stat(filepath.Join(cmd.WebDir, "compiler")); !os.IsNotExist(err) {
+		t.Fatalf("release retained a compiler: %v", err)
+	}
+	if got := readTestFile(t, filepath.Join(cmd.WebDir, "go.wasm.exec.js")); got != "LLGo runtime loader" {
+		t.Fatalf("release runtime loader = %q", got)
+	}
+	archive, err := zip.OpenReader(filepath.Join(cmd.WebDir, "game.zip"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer archive.Close()
+	for name, want := range map[string]string{"game.wasm": "saved module", "assets/index.json": "{}"} {
+		if data, err := fs.ReadFile(archive, name); err != nil || string(data) != want {
+			t.Fatalf("release %s = %q, %v", name, data, err)
+		}
+	}
+}
+
+func TestExportWebMissingLLGoAssets(t *testing.T) {
+	for _, name := range []string{"wasm_exec.js", "compiler/wasm_exec.js", "compiler/ispx.wasm"} {
+		t.Run(name, func(t *testing.T) {
+			cmd := newWebExportFixture(t, webNormalMode)
+			missing := filepath.Join(cmd.GoBinPath, "ispx-wasm", name)
+			if err := os.Remove(missing); err != nil {
+				t.Fatal(err)
+			}
+			if cmd.hasInstalledWebRuntimeAssets(webNormalMode) {
+				t.Fatal("source project needs both LLGo hosts and loaders")
+			}
+			if err := cmd.ExportWeb(); !errors.Is(err, fs.ErrNotExist) || !strings.Contains(err.Error(), missing) {
+				t.Fatalf("missing LLGo asset error = %v", err)
+			}
+		})
 	}
 }
 
@@ -682,7 +759,11 @@ func TestWebExportMissingPrerequisites(t *testing.T) {
 	}
 	for _, failure := range []string{"protected generated directory", "interpreter", "go env", "wasm runtime", "project assets", "interpreter wasm"} {
 		t.Run(failure, func(t *testing.T) {
-			cmd := newWebExportFixture(t, webNormalMode)
+			mode := webNormalMode
+			if failure == "go env" || failure == "wasm runtime" {
+				mode = webWorkerMode
+			}
+			cmd := newWebExportFixture(t, mode)
 			want := ""
 			switch failure {
 			case "protected generated directory":
@@ -713,7 +794,7 @@ func TestWebExportMissingPrerequisites(t *testing.T) {
 				}
 				want = "failed to copy interpreter wasm"
 			}
-			err := cmd.ExportWeb()
+			err := cmd.exportWebMode(mode)
 			if err == nil || !strings.Contains(err.Error(), want) {
 				t.Fatalf("export error = %v, want %q", err, want)
 			}
@@ -1203,6 +1284,9 @@ func newWebExportFixture(t *testing.T, mode string) *CmdTool {
 		TargetDir: root, ProjectDir: filepath.Join(root, "project"),
 		WebDir: filepath.Join(root, "project", ".builds", "web"), GoBinPath: filepath.Join(root, "bin"), Version: "test",
 		ProjectFS: webExportTestFS, PlatformFS: webExportTestFS, Args: ExtraArgs{Build: "fast"},
+	}
+	if mode == webNormalMode {
+		installTestLLGoRuntime(t, cmd.GoBinPath)
 	}
 	templateDir := filepath.Join(cmd.GoBinPath, "gdspxrttest_web"+mode)
 	for name, content := range map[string]string{

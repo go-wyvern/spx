@@ -41,6 +41,11 @@ var projectNameReplacer = strings.NewReplacer("_", "", " ", "", "\"", "", "\n", 
 
 // CheckEnv validates the target directory.
 func (cmd *CmdTool) CheckEnv() error {
+	if cmd.Args.CmdName == "runweb" || cmd.Args.CmdName == "exportweb" {
+		if cmd.hasGameWasm() || util.CheckFileExist(cmd.TargetDir, ".xgo", false) {
+			return nil
+		}
+	}
 	exist := util.CheckFileExist(cmd.TargetDir, cmd.FileSuffix, false)
 	if !exist {
 		return fmt.Errorf("cannot find %s file, not a valid project directory", cmd.FileSuffix)

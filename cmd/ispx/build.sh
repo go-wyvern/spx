@@ -2,8 +2,8 @@
 set -euo pipefail
 
 usage() {
-    echo "Usage: $0 [--base]"
-    echo "Build the LLGo dynamic host and its matching wasm_exec.js loader."
+    echo "Usage: $0 [--base | --split]"
+    echo "Build the LLGo host and loader. --split puts the compiler in compiler/ for runweb."
 }
 
 profile="${SPX_ISPX_PROFILE:-base}"
@@ -13,13 +13,13 @@ if [ "$#" -gt 1 ]; then
 fi
 if [ "$#" -eq 1 ]; then
     case "$1" in
-        --base|--ai) profile="${1#--}" ;;
+        --base|--split|--ai) profile="${1#--}" ;;
         -h|--help) usage; exit 0 ;;
         *) usage >&2; exit 2 ;;
     esac
 fi
 case "$profile" in
-    base) ;;
+    base|split) ;;
     ai) echo "The AI profile is unavailable with LLGo." >&2; exit 2 ;;
     *) echo "Invalid SPX_ISPX_PROFILE: $profile (expected base)" >&2; exit 2 ;;
 esac
@@ -50,11 +50,25 @@ packages=(github.com/goplus/spx/v4 github.com/goplus/spx/v4/pkg/scratchcompat gi
     go run github.com/xgo-dev/llgo/chore/llihost -o register_js_wasm.go "${packages[@]}"
     go run github.com/xgo-dev/llgo/chore/wasmimports -handles -o imports.zip "${packages[@]}"
 )
-GOOS=js GOARCH=wasm "$llgo" build -tags=llgo.lli,llgo.wasmcompiler,llgo.dylink,llgo.wasm.fibercache,llgo.wasm.nocallers \
-    -pclntab=none -O1 -goroutine-stack-size=512KB -o "$script_dir/ispx.wasm" .
-# LLGo bundles the Emscripten factory for this specific binary in its loader.
-# A directory shared with another LLGo program may have a different owner.
-if ! IFS= read -r marker < wasm_exec.js || [ "$marker" != "// llgo-wasm: ispx.wasm" ]; then
-    echo "Missing matching LLGo loader for ispx.wasm in $script_dir/wasm_exec.js" >&2
-    exit 1
+common_tags=llgo.dylink,llgo.wasm.fibercache,llgo.wasm.nocallers
+build_host() {
+    local out="$1" tags="$2" marker
+    shift 2
+    mkdir -p "$out"
+    GOOS=js GOARCH=wasm "$llgo" build -tags="$tags" -pclntab=none "$@" \
+        -goroutine-stack-size=512KB -o "$out/ispx.wasm" .
+    # The Emscripten factory in each loader belongs to that specific binary.
+    if ! IFS= read -r marker < "$out/wasm_exec.js" || [ "$marker" != "// llgo-wasm: ispx.wasm" ]; then
+        echo "Missing matching LLGo loader for $out/ispx.wasm" >&2
+        exit 1
+    fi
+}
+
+compiler_dir="$script_dir"
+if [[ "$profile" == split ]]; then
+    compiler_dir="$script_dir/compiler"
+fi
+build_host "$compiler_dir" "llgo.lli,llgo.wasmcompiler,$common_tags" -O1
+if [[ "$profile" == split ]]; then
+    build_host "$script_dir" "$common_tags" -O3 -lto=full
 fi
