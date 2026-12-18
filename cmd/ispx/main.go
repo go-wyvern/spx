@@ -30,9 +30,11 @@ import (
 	"github.com/xgo-dev/llgo/interp"
 )
 
+var hostImports interp.Imports
+
 func newInterpreter() *interp.Context {
-	ctx := interp.NewContext()
-	ctx.Target = interp.TargetJSModule
+	ctx := interp.NewContext(interp.JIT)
+	ctx.Imports = hostImports
 	return ctx
 }
 

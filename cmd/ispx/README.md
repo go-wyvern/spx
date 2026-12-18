@@ -1,15 +1,13 @@
 # SPX Web interpreter
 
-Run `bash cmd/ispx/build.sh --base` from the SPX repository root to
-build `cmd/ispx/ispx.wasm`. The base profile is the default. This module
-uses Go 1.27 and the LLGo interpreter pinned in [go.mod](go.mod).
-Deploy the matching `wasm_exec.js` with the host. Build each project
-on the desktop using `go -C cmd/ispx run . -o /path/game.llgo /path/project`.
-The browser runs saved modules and shares its LLGo runtime with them.
-Only run trusted projects.
+Build the matching LLGo static compiler archive first, then run
+`bash cmd/ispx/build.sh --base` from the SPX repository root. See
+[the build instructions](LLGO.md) for the required toolchain and paths.
 
-See [the build and deployment instructions](LLGO.md) for the Web
-packaging steps and current platform limitations.
+The generated `ispx.wasm` includes the host package metadata, LLVM
+interpreter, Wasm backend and LLD. Deploy it with the matching
+`wasm_exec.js` loader and `web/game.js`. A project can include source
+or a saved `game.wasm` or `game.ll` at its root. Only run trusted games.
 
 From the SPX repository root, run the host checks with
 

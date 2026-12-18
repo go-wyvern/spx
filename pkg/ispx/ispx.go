@@ -37,8 +37,8 @@ import (
 // Interpreter is the subset of LLGo's *interp.Context used by ispx.
 // The executable owns the context and its toolchain dependency.
 type Interpreter interface {
-	CompileIR(filename string, source []byte) ([]byte, error)
-	RunIR(ir []byte) (int, error)
+	Compile(filename string, source []byte) ([]byte, error)
+	Run(ir []byte) (int, error)
 }
 
 var session struct {
@@ -105,7 +105,7 @@ func compile(fsys fs.FS) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("ispx: build XGo: %w", err)
 	}
-	return session.ctx.CompileIR("main.go", src)
+	return session.ctx.Compile("main.go", src)
 }
 
 // BuildFS prepares a project for Run. A saved image bypasses the frontend.
@@ -119,10 +119,7 @@ func BuildFS(fsys fs.FS) error {
 	if session.done != nil {
 		return errors.New("ispx: already running")
 	}
-	ir, err := fs.ReadFile(fsys, "game.llgo")
-	if errors.Is(err, fs.ErrNotExist) {
-		ir, err = compile(fsys)
-	}
+	ir, err := projectImage(fsys)
 	if err != nil {
 		return err
 	}
@@ -136,14 +133,26 @@ func BuildFS(fsys fs.FS) error {
 	return nil
 }
 
+// Prefer a precompiled module, then LLVM IR. Existing archives may store
+// either format as game.llgo. Run detects the format from the bytes.
+func projectImage(fsys fs.FS) ([]byte, error) {
+	for _, name := range []string{"game.wasm", "game.ll", "game.llgo"} {
+		data, err := fs.ReadFile(fsys, name)
+		if !errors.Is(err, fs.ErrNotExist) {
+			return data, err
+		}
+	}
+	return compile(fsys)
+}
+
 func checkImage(ir []byte) error {
 	if len(ir) == 0 {
-		return errors.New("ispx: empty game.llgo")
+		return errors.New("ispx: empty game image")
 	}
-	// The legacy browser format embeds a Wasm module. Its RunIR path
+	// The legacy browser format embeds a Wasm module. Its loader
 	// instantiates another runtime and must never be used by this host.
 	if bytes.HasPrefix(ir, []byte("LLGOWM01")) {
-		return errors.New("ispx: game.llgo contains a standalone Wasm module; LLGo in-process IR is required")
+		return errors.New("ispx: standalone Wasm image requires a separate runtime")
 	}
 	return nil
 }
@@ -191,7 +200,7 @@ func Run(images ...[]byte) (int, error) {
 		flag.CommandLine = flag.NewFlagSet(old.Name(), flag.ContinueOnError)
 		defer func() { flag.CommandLine = old }()
 	}
-	return ctx.RunIR(ir)
+	return ctx.Run(ir)
 }
 
 // Shutdown requests SPX teardown and waits for the game entry to return.

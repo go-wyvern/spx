@@ -15,7 +15,7 @@ type testInterpreter struct {
 	run    func([]byte) (int, error)
 }
 
-func (c *testInterpreter) CompileIR(name string, src []byte) ([]byte, error) {
+func (c *testInterpreter) Compile(name string, src []byte) ([]byte, error) {
 	if name != "main.go" {
 		return nil, errors.New("expected main.go")
 	}
@@ -23,7 +23,7 @@ func (c *testInterpreter) CompileIR(name string, src []byte) ([]byte, error) {
 	return []byte("compiled IR"), nil
 }
 
-func (c *testInterpreter) RunIR(ir []byte) (int, error) {
+func (c *testInterpreter) Run(ir []byte) (int, error) {
 	return c.run(ir)
 }
 
@@ -66,7 +66,7 @@ func TestRunSavedImage(t *testing.T) {
 			t.Fatal("rebuild while running")
 		}
 		if string(ir) != "saved IR" {
-			t.Fatalf("RunIR got %q", ir)
+			t.Fatalf("Run got %q", ir)
 		}
 		return 7, nil
 	}}
@@ -117,5 +117,28 @@ func TestBrowserRunIsolatesCommandLine(t *testing.T) {
 		if _, err := Run([]byte("ir")); err == nil || flag.CommandLine != host {
 			t.Fatal("host flags not restored after error")
 		}
+	}
+}
+
+func TestBrowserImagePriority(t *testing.T) {
+	isolateSession(t)
+	ctx := &testInterpreter{run: func(image []byte) (int, error) { return len(image), nil }}
+	if err := Init(ctx); err != nil {
+		t.Fatal(err)
+	}
+	fs := memfs.FS{
+		"game.wasm": []byte("\x00asm"),
+		"game.ll":   []byte("target triple"),
+		"game.llgo": []byte("saved"),
+		"main.xgo":  []byte("invalid input !"),
+	}
+	for _, name := range []string{"game.wasm", "game.ll", "game.llgo"} {
+		if err := BuildFS(fs); err != nil {
+			t.Fatal(err)
+		}
+		if code, err := Run(); err != nil || code != len(fs[name]) || ctx.source != "" {
+			t.Fatalf("Run with %s returned %d, %v, source %q", name, code, err, ctx.source)
+		}
+		delete(fs, name)
 	}
 }

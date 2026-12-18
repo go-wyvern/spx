@@ -26,6 +26,7 @@ function newRunner(mode) {
     }
     const context = {
         EnginePackMode: mode,
+        setTimeout, clearTimeout,
         LOG_LEVEL_VERBOSE: 1,
         isWasmCompressed: true,
         profiler: { profile: (_, fn) => fn(), mark() {}, measure() {} },
@@ -156,7 +157,7 @@ test('forwards XGo sources alongside SPX scripts and JSON to the interpreter', (
     assert.deepEqual(Buffer.from(inputs['helper.xgo']), source.content)
 })
 
-test('passes the root game.llgo to the existing interpreter and reports its error', async () => {
+test('passes only root program images to the existing interpreter and reports its error', async () => {
     const { runner, context, calls } = newRunner('normal')
     await runner.InitEngine()
     const error = vm.runInContext('new Error("unsupported IR")', context)
@@ -164,12 +165,16 @@ test('passes the root game.llgo to the existing interpreter and reports its erro
     context.ispx_build = files => { inputs = files; return error }
     const image = Buffer.from([0, 1, 2, 255])
     await assert.rejects(runner.InitGame({
+        'game.wasm': { content: image },
+        'game.ll': { content: image },
         'game.llgo': { content: image },
         'assets/game.llgo': { content: [] },
         'assets/index.json': { content: [] },
     }), err => err === error)
-    assert.deepEqual(Object.keys(inputs).sort(), ['assets/index.json', 'game.llgo'])
-    assert.deepEqual(Buffer.from(inputs['game.llgo']), image)
+    assert.deepEqual(Object.keys(inputs).sort(), ['assets/index.json', 'game.ll', 'game.llgo', 'game.wasm'])
+    for (const path of ['game.wasm', 'game.ll', 'game.llgo']) {
+        assert.deepEqual(Buffer.from(inputs[path]), image)
+    }
     assert.deepEqual(Object.keys(runner.projectFilesMeta).sort(), ['assets/game.llgo', 'assets/index.json'])
     assert.equal(calls.filter(call => call === 'logic.load').length, 1)
 })
@@ -203,6 +208,26 @@ for (const mode of ['normal', 'miniprogram', 'worker', 'minigame']) {
     })
 }
 
+test('waits for the new LLGo bridge before initializing the engine or building a project', async () => {
+    const { runner, context, calls } = newRunner('normal')
+    context.ispx_build = () => assert.fail('called a stale bridge')
+    let register
+    const run = context.Go.prototype.run
+    context.Go.prototype.run = function (instance) {
+        return new Promise(resolve => { register = resolve }).then(() => run.call(this, instance))
+    }
+    const startup = runner.InitEngine()
+    const build = runner.InitGame({})
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(typeof register, 'function')
+    assert.equal(runner.go, null)
+    assert.ok(!calls.includes('engine.init'))
+    register()
+    await Promise.all([startup, build])
+    assert.ok(calls.indexOf('logic.run') < calls.indexOf('engine.init'))
+    assert.ok(calls.includes('project.build'))
+})
+
 for (const mode of ['normal', 'minigame']) {
     test(`${mode} retries a failed Go launch before building the project`, async () => {
         const { runner, context, calls } = newRunner(mode)
@@ -222,6 +247,31 @@ for (const mode of ['normal', 'minigame']) {
         assert.ok(calls.includes('project.start'))
     })
 }
+
+test('reports delayed LLGo initialization failures and permits retry', async () => {
+    const { runner, context, calls } = newRunner('normal')
+    const run = context.Go.prototype.run
+    const error = new Error('module factory failed')
+    context.Go.prototype.run = () => new Promise((_, reject) => setImmediate(() => reject(error)))
+    await assert.rejects(runner.InitEngine(), actual => actual === error)
+    assert.equal(runner.go, null)
+    assert.ok(!calls.includes('engine.init'))
+    context.Go.prototype.run = run
+    await runner.InitEngine()
+    await runner.InitGame({})
+    assert.ok(calls.includes('project.build'))
+})
+
+test('rejects startup if the runtime exits before registering the bridge', async () => {
+    const { runner, context } = newRunner('normal')
+    context.Go.prototype.run = function () {
+        setImmediate(() => this.exit(1))
+        return new Promise(() => {})
+    }
+    await assert.rejects(runner.InitEngine(), /Go runtime exited during startup/)
+    assert.equal(runner.go, null)
+    assert.equal(runner.engine, null)
+})
 
 for (const step of ['init', 'unpackEngineData', 'start']) {
     test(`retries after engine.${step} fails without starting another Go runtime`, async () => {

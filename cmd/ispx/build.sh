@@ -36,7 +36,21 @@ cd -- "$script_dir"
 if [ "${GOTOOLCHAIN:-}" = go1.26.5 ]; then
     export GOTOOLCHAIN=go1.26.5+auto
 fi
-GOOS=js GOARCH=wasm "$llgo" build -tags=llgo.dylink,llgo.wasm.fibercache,llgo.wasm.nocallers \
+if [[ -z "${LLGO_LLI_ARCHIVE:-}" && -n "${LLGO_ROOT:-}" ]]; then
+    export LLGO_LLI_ARCHIVE="$LLGO_ROOT/benchmark/wasm/lli/build/liblli-compiler.a"
+fi
+if [[ ! -f "${LLGO_LLI_ARCHIVE:-}" ]]; then
+    echo "Set LLGO_LLI_ARCHIVE to liblli-compiler.a built with LLGo's build-host.sh --with-compiler." >&2
+    exit 1
+fi
+# These generators run on the build machine. Both use the same js/wasm API.
+packages=(github.com/goplus/spx/v4 github.com/goplus/spx/v4/pkg/scratchcompat github.com/goplus/spx/v4/pkg/spx fmt math strconv)
+(
+    unset GOOS GOARCH
+    go run github.com/xgo-dev/llgo/chore/llihost -o register_js_wasm.go "${packages[@]}"
+    go run github.com/xgo-dev/llgo/chore/wasmimports -handles -o imports.zip "${packages[@]}"
+)
+GOOS=js GOARCH=wasm "$llgo" build -tags=llgo.lli,llgo.wasmcompiler,llgo.dylink,llgo.wasm.fibercache,llgo.wasm.nocallers \
     -pclntab=none -O1 -goroutine-stack-size=512KB -o "$script_dir/ispx.wasm" .
 # LLGo bundles the Emscripten factory for this specific binary in its loader.
 # A directory shared with another LLGo program may have a different owner.

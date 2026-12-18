@@ -12,14 +12,13 @@ import (
 	"github.com/xgo-dev/llgo/interp"
 )
 
-// The desktop and browser builds of ispx use the same target. Only the
-// desktop side needs LLVM or the project sources.
+// The desktop compiler can prepare a project for a matching browser host.
 func main() {
 	host := flag.String("host", "ispx.wasm", "matching LLGo Web host")
-	output := flag.String("o", "game.llgo", "script module output")
+	output := flag.String("o", "game.wasm", "script module output")
 	flag.Parse()
 	if flag.NArg() != 1 {
-		fmt.Fprintln(os.Stderr, "usage: ispx [-host ispx.wasm] [-o game.llgo] project-directory")
+		fmt.Fprintln(os.Stderr, "usage: ispx [-host ispx.wasm] [-o game.wasm] project-directory")
 		os.Exit(2)
 	}
 	if err := compileProject(flag.Arg(0), *host, *output); err != nil {
@@ -47,7 +46,7 @@ func compileProject(dir, host, output string) error {
 	if len(files) == 0 {
 		return fmt.Errorf("ispx: no .spx or .xgo files in %s", dir)
 	}
-	ctx := interp.NewContext()
+	ctx := interp.NewContext(interp.JIT)
 	ctx.Target = interp.TargetJSModule
 	ctx.ModuleHost, err = os.ReadFile(host)
 	if err != nil {

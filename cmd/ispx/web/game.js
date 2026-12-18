@@ -5,6 +5,10 @@ var Module = null
  * @typedef {{ [path: string]: FileMeta | null }} FilesMeta - Null entries need resync.
  */
 
+function isGameImage(path) {
+    return path === 'game.wasm' || path === 'game.ll' || path === 'game.llgo';
+}
+
 class GameRunner {
     constructor(config) {
         config = config || {};
@@ -303,7 +307,7 @@ class GameRunner {
         const nextMeta = Object.create(null);
         for (const [path, { lastModified, content }] of Object.entries(files)) {
             // Only ispx needs the project image.
-            if (path.endsWith('/') || path === 'game.llgo') {
+            if (path.endsWith('/') || isGameImage(path)) {
                 continue;
             }
             nextMeta[path] = { lastModified };
@@ -335,7 +339,7 @@ class GameRunner {
         /** @type {{ [path: string]: Uint8Array }} */
         const nonAssetFiles = {};
         for (const [path, file] of Object.entries(files)) {
-            if (path === 'game.llgo' || path.endsWith(".spx") || path.endsWith(".xgo") || path.endsWith('.json')) {
+            if (isGameImage(path) || path.endsWith(".spx") || path.endsWith(".xgo") || path.endsWith('.json')) {
                 nonAssetFiles[path] = new Uint8Array(file.content);
             }
         }
@@ -466,18 +470,37 @@ class GameRunner {
         if (this.go) return;
         const go = new Go();
         const instance = await profiler.profile('loadLogicWasm', () => this.loadLogicWasm(go, logicReady));
+        const previousBuild = window.ispx_build;
         let exited = false;
-        go.exit = code => {
-            exited = true;
-            if (this.go === go) {
-                this.go = null;
-                this.notifyExit(code);
-            }
-        };
-        // Go.run registers callbacks synchronously. Its promise stays pending until exit.
+        // LLGo awaits its module factory before registering the bridge. The run
+        // promise stays pending until exit, and a failed launch can leave stale callbacks.
         await profiler.profile('runLogicWasm', () => new Promise((resolve, reject) => {
-            go.run(instance).catch(reject);
-            Promise.resolve().then(resolve);
+            let timer;
+            go.exit = code => {
+                if (exited) return;
+                exited = true;
+                if (timer !== undefined) clearTimeout(timer);
+                if (this.go === go) {
+                    this.go = null;
+                    this.notifyExit(code);
+                } else {
+                    reject(new Error('Go runtime exited during startup'));
+                }
+            };
+            go.run(instance).then(() => go.exit(0), error => {
+                reject(error);
+                go.exit(1);
+            });
+            const checkBridge = () => {
+                if (exited) return;
+                if (typeof window.ispx_build === 'function' && window.ispx_build !== previousBuild &&
+                    typeof window.ispx_start === 'function') {
+                    resolve();
+                    return;
+                }
+                timer = setTimeout(checkBridge, 10);
+            };
+            Promise.resolve().then(checkBridge);
         }));
         if (exited) throw new Error('Go runtime exited during startup');
         this.go = go;

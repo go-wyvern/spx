@@ -49,6 +49,17 @@ if owner:
     out.with_name("wasm_exec.js").write_text(f"// llgo-wasm: {owner}\n", encoding="utf-8")
 ''', encoding="utf-8")
         self.llgo.chmod(0o755)
+        self.archive = self.root / "liblli-compiler.a"
+        self.archive.touch()
+        go = self.bin / "go"
+        go.write_text(f"#!{sys.executable}\n" + r'''import os, sys
+from pathlib import Path
+assert os.getenv("GOOS") is None and os.getenv("GOARCH") is None
+assert sys.argv[1] == "run"
+assert sys.argv[2] in ("github.com/xgo-dev/llgo/chore/llihost", "github.com/xgo-dev/llgo/chore/wasmimports")
+Path(sys.argv[sys.argv.index("-o") + 1]).touch()
+''', encoding="utf-8")
+        go.chmod(0o755)
 
     def build(self, *arguments, profile=None, llgo_exit=0, toolchain="go1.26.2", llgo=None, owner=None):
         self.log.unlink(missing_ok=True)
@@ -62,6 +73,7 @@ if owner:
         environment.update({
             "PATH": f"{self.bin}{os.pathsep}{environment['PATH']}",
             "MOCK_LLGO_LOG": str(self.log),
+            "LLGO_LLI_ARCHIVE": str(self.archive),
             "MOCK_LLGO_EXIT": str(llgo_exit),
             "GOOS": "linux", "GOARCH": "arm64",
             "GOWORK": "off", "GOTOOLCHAIN": toolchain, "CGO_ENABLED": "0",
@@ -86,16 +98,25 @@ if owner:
                 call = json.loads(calls[0])
                 self.assertEqual(call["directory"], str(self.module))
                 self.assertEqual(call["arguments"], [
-                    "build", "-tags=llgo.dylink,llgo.wasm.fibercache,llgo.wasm.nocallers",
+                    "build", "-tags=llgo.lli,llgo.wasmcompiler,llgo.dylink,llgo.wasm.fibercache,llgo.wasm.nocallers",
                     "-pclntab=none", "-O1", "-goroutine-stack-size=512KB", "-o", str(self.output), ".",
                 ])
                 self.assertEqual(call["environment"], {
                     "GOOS": "js", "GOARCH": "wasm",
                     "GOWORK": "off", "GOTOOLCHAIN": "go1.26.2", "CGO_ENABLED": "0",
                 })
+                self.assertTrue((self.module / "register_js_wasm.go").is_file())
+                self.assertTrue((self.module / "imports.zip").is_file())
                 self.assertEqual(self.output.read_text(encoding="utf-8"), "ispx")
                 self.assertEqual(self.loader.read_text(), "// llgo-wasm: ispx.wasm\n")
                 self.assertEqual(list(self.root.rglob("*.wasm")), [self.output])
+
+    def test_missing_compiler_archive(self):
+        self.archive.unlink()
+        result = self.build()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("LLGO_LLI_ARCHIVE", result.stderr)
+        self.assertFalse(self.log.exists())
 
     def test_llgo_override_accepts_paths_with_spaces(self):
         custom = self.other_directory / "custom llgo"
