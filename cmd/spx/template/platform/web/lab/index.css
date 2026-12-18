@@ -159,14 +159,6 @@ button:focus-visible {
 	font-size: 17px;
 }
 
-#routeMode {
-	padding: 3px 8px;
-	border-radius: 5px;
-	color: #b4d9ff;
-	background: #324152;
-	font-size: 12px;
-}
-
 .durations {
 	margin-left: auto;
 	color: var(--muted);
@@ -260,6 +252,26 @@ button:focus-visible {
 	content: '✓';
 	background: var(--line);
 	color: #153d30;
+}
+
+#primaryFlow [data-state="skipped"] {
+	--line: var(--muted);
+}
+
+#primaryFlow [data-state="skipped"] span {
+	border-bottom-style: dashed;
+}
+
+/* Draw the skip glyph inside the circle without relying on emoji fonts. */
+#primaryFlow [data-state="skipped"]::after {
+	content: '';
+	position: absolute;
+	top: 8px;
+	left: calc(50% - 6px);
+	width: 12px;
+	height: 12px;
+	background: currentColor;
+	clip-path: polygon(0 0, 75% 50%, 75% 0, 100% 0, 100% 100%, 75% 100%, 75% 50%, 0 100%);
 }
 
 #primaryFlow [data-state="busy"]::before {

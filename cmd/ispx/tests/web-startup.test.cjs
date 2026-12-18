@@ -82,8 +82,11 @@ test('a failed build can be retried, then a saved module skips compilation on th
     assert.equal(steps.find(step => step.dataset.stage === 'go').dataset.state, 'failed')
     assert.equal(nodes.startGameBtn.disabled, false)
 
-    for (const saved of [false, true]) {
-        ctx.loadProjectArchive = async () => saved ? { 'game.wasm': new Uint8Array() } : {}
+    assert.doesNotMatch(web('index.html'), /routeMode/)
+    for (const saved of [false, true, false]) {
+        ctx.loadProjectArchive = async () => saved
+            ? { 'main.spx': new Uint8Array(), 'game.wasm': new Uint8Array([1]) }
+            : { 'main.spx': new Uint8Array(), 'assets/game.wasm': new Uint8Array([1]) }
         runner.initGame = async () => {
             if (!saved) {
                 for (const key of ['compile', 'ready', 'go', 'ssa', 'ir', 'compiled']) stage(key)
@@ -93,16 +96,36 @@ test('a failed build can be retried, then a saved module skips compilation on th
         }
         await ctx.startGame({ input: null })
         assert.equal(nodes.route.dataset.status, 'done')
-        assert.equal(nodes.routeMode.textContent, saved ? '发布模式' : '源码模式')
+        assert.equal(nodes.routeMode, undefined)
         const visible = steps.filter(step => !step.hidden)
-        assert.deepEqual(visible.map(step => step.dataset.stage), saved
-            ? ['start', 'ready', 'started']
-            : ['start', 'ready', 'go', 'ssa', 'ir', 'compiled', 'started'])
-        assert.ok(visible.every(step => step.dataset.state === 'done'))
-        assert.ok(visible.slice(1).every(step => nodes[step.dataset.stage].textContent.endsWith(' ms')))
+        assert.deepEqual(visible.map(step => step.dataset.stage),
+            ['start', 'ready', 'go', 'ssa', 'ir', 'compiled', 'started'])
+        for (const { dataset: { stage, state } } of visible) {
+            if (saved && ['go', 'ssa', 'ir', 'compiled'].includes(stage)) {
+                assert.equal(state, 'skipped')
+                assert.equal(nodes[stage].textContent, '跳过')
+            } else {
+                assert.equal(state, 'done')
+                if (stage !== 'start') assert.match(nodes[stage].textContent, / ms$/)
+            }
+        }
         await ctx.stopGame()
     }
-    assert.equal(runner.starts, 2)
+    assert.equal(runner.starts, 3)
+})
+
+test('a saved game times only loading and startup, even without runner events', async () => {
+    const { ctx, runner, nodes, steps, clock } = await lab()
+    ctx.loadProjectArchive = async () => ({ 'game.wasm': new Uint8Array([1]) })
+    runner.initGame = async () => {
+        assert.equal(steps.filter(step => step.dataset.state === 'skipped').length, 4)
+        clock.ms = 75
+    }
+    runner.startGame = async () => { clock.ms = 100 }
+    await ctx.startGame({ input: null })
+    assert.equal(nodes.ready.textContent, '75.0 ms')
+    assert.equal(nodes.started.textContent, '25.0 ms')
+    assert.equal(nodes.routeTotal.textContent, '100.0 ms')
 })
 
 test('Worker timestamps exclude delivery delay and all six intervals add up to startGame return', async () => {

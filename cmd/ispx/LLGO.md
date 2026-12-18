@@ -24,11 +24,11 @@
 | 5. LLVM IR → game.wasm | `compileInWorker` 成功返回 | LLVM 优化、Wasm 目标代码生成、LLD 链接、Asyncify 挂起支持、模块交接和终止 Worker |
 | 6. 运行游戏 | `startGame` 返回 | 运行宿主接收模块与资源，调用 `ispx_start` 启动游戏。游戏脚本异步执行，首次脚本更新和画面显示可能更晚 |
 
-根目录已有 `game.wasm` 时，只显示第 1、6 步。此时第 1 步计到运行宿主装载项目完成，整个过程不会启动编译 Worker。旧加载器缺少阶段时间戳时，页面合并显示编译耗时。
+页面保留六个步骤。项目根目录已有 `game.wasm` 时，第 2 至 5 步显示跳过图标，不计入耗时。此时第 1 步计到运行宿主装载项目完成，整个过程不会启动编译 Worker。旧加载器缺少阶段时间戳时，页面合并显示编译耗时。
 
 ### 谁运行 game.wasm
 
-`ispx.Run` 调用 `interp.Context.Run`。对动态 Wasm 模块，LLGo 加载器用 `WebAssembly.Module` 和 `WebAssembly.Instance` 建立游戏实例，解析宿主导入并应用重定位。LLGo 通过共享函数表调用 `main.init` 与 `main.main`。LLVM 负责生成 Wasm，浏览器负责执行，例如 [Chrome 的 V8 编译流程](https://v8.dev/docs/wasm-compilation-pipeline)。同一套预编译宿主向脚本提供 SPX 方法、运行时和 GC。游戏模块需要匹配的宿主，无法作为独立网页启动。
+`ispx.Run` 调用 `interp.Context.Run`。它根据模块内容选择执行路径。对动态 Wasm 模块，`runJSModule` 调用 `StartModule`，LLGo 加载器用 `WebAssembly.Module` 和 `WebAssembly.Instance` 建立游戏实例，解析宿主导入并应用重定位。LLGo 通过共享函数表调用 `main.init` 与 `main.main`。LLVM 负责生成 Wasm，浏览器负责执行，例如 [Chrome 的 V8 编译流程](https://v8.dev/docs/wasm-compilation-pipeline)。同一套预编译宿主向脚本提供 SPX 方法、运行时和 GC。游戏模块需要匹配的宿主，无法作为独立网页启动。
 
 `cmd/ispx` 使用 `interp.JIT`，普通 `runweb` 的轻量运行宿主只执行动态模块。需要 LLVM 解释器时，使用下文的完整宿主并传入兼容的 LLVM IR 文本或 bitcode。`interp.Interpreter` 让 `Compile` 产生可解释的 IR，`Run` 按产物内容选执行路径。动态模块加载失败时直接报错。
 

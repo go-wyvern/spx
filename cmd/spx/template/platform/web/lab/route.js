@@ -1,8 +1,7 @@
-// Measure startup through startGame's return. Only show compiler stages for
-// which the runner can report real boundaries.
+// Measure startup through startGame's return. A saved module bypasses the
+// compiler, but keeps its stages visible without inventing timestamps.
 const launchRoute = (() => {
 	const panel = document.getElementById('route')
-	const mode = document.getElementById('routeMode')
 	const state = document.getElementById('routeState')
 	const total = document.getElementById('routeTotal')
 	const cover = document.getElementById('cover')
@@ -11,7 +10,8 @@ const launchRoute = (() => {
 	const steps = Object.fromEntries(Array.from(flow.children, step => [step.dataset.stage, step]))
 	const direct = ['start', 'ready', 'started']
 	const coarse = ['start', 'ready', 'coarse', 'started']
-	const detailed = ['start', 'ready', 'go', 'ssa', 'ir', 'compiled', 'started']
+	const compilation = ['go', 'ssa', 'ir', 'compiled']
+	const detailed = ['start', 'ready', ...compilation, 'started']
 	const messages = {
 		ready: '正在加载游戏…',
 		coarse: '正在编译游戏…',
@@ -21,7 +21,7 @@ const launchRoute = (() => {
 		compiled: '正在生成 game.wasm…',
 		started: '正在启动游戏…',
 	}
-	let path, times, current, lastAt, timer
+	let path, times, current, lastAt, timer, hasModule
 
 	function format(ms) {
 		return ms < 1000 ? ms.toFixed(1) + ' ms' : (ms / 1000).toFixed(2) + ' s'
@@ -48,7 +48,13 @@ const launchRoute = (() => {
 	function render(now) {
 		current = path.find(key => times[key] == null)
 		for (const [key, step] of Object.entries(steps)) {
-			step.hidden = !path.includes(key)
+			const skipped = hasModule && compilation.includes(key)
+			step.hidden = !skipped && !path.includes(key)
+			if (skipped) {
+				step.dataset.state = 'skipped'
+				step.querySelector('span').textContent = '跳过'
+				continue
+			}
 			if (step.hidden) continue
 			const done = times[key] != null
 			step.dataset.state = done ? 'done' : current === key ? 'busy' : 'pending'
@@ -76,13 +82,12 @@ const launchRoute = (() => {
 		// latency, clamping the remote instant to this launch's current interval.
 		const local = Number.isFinite(at) ? at - performance.timeOrigin : NaN
 		const measured = Number.isFinite(local) ? Math.max(lastAt, Math.min(local, now)) : now
-		if (stage === 'compile' && current === 'ready') {
+		if (stage === 'compile' && current === 'ready' && !hasModule) {
 			// A cold worker may still be downloading. Keep loading in progress
 			// until it actually reaches the compiler entry.
-			path = detailed
 			times.compile = now
 			loadDetail.textContent = 'game.zip · Worker'
-		} else if (stage === 'compiled' && path === detailed && current !== 'compiled' && current !== 'started') {
+		} else if (stage === 'compiled' && times.compile != null && path === detailed && current !== 'compiled' && current !== 'started') {
 			// Older loaders and partial traces can only measure one interval.
 			path = coarse
 			if (times.ready == null) {
@@ -91,7 +96,8 @@ const launchRoute = (() => {
 			}
 			times.coarse = now
 		} else if (stage === 'prepared' && current === 'ready') {
-			// The direct path loads its project in initGame, without a compiler.
+			// Runners without any compiler events can only time loading and startup.
+			path = direct
 			times.ready = now
 		} else if (stage === current) {
 			times[stage] = measured
@@ -103,10 +109,10 @@ const launchRoute = (() => {
 
 	function start() {
 		clearInterval(timer)
-		path = direct
+		path = detailed
+		hasModule = false
 		times = { start: performance.now() }
 		loadDetail.textContent = 'game.zip'
-		mode.hidden = true
 		panel.dataset.status = 'busy'
 		cover.hidden = false
 		flow.scrollLeft = 0
@@ -114,9 +120,12 @@ const launchRoute = (() => {
 		timer = setInterval(updateTime, 100)
 	}
 
-	function project(hasModule) {
-		mode.textContent = hasModule ? '发布模式' : '源码模式'
-		mode.hidden = false
+	function project(saved) {
+		hasModule = saved
+		if (hasModule) {
+			path = direct
+			render(performance.now())
+		}
 	}
 
 	function ready(duration) {

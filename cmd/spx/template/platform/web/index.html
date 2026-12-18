@@ -45,7 +45,6 @@
 	<section id="route" lang="zh-CN" aria-label="游戏启动流程" data-status="warming">
 		<header class="route-heading">
 			<h1>SPX Web</h1>
-			<span id="routeMode" hidden></span>
 			<span id="routeState" role="status">正在预热引擎与宿主…</span>
 			<div class="durations">
 				<span>引擎与宿主预热 <b id="preloadTime">—</b></span>
@@ -56,11 +55,11 @@
 			<li data-stage="start"><strong>Start</strong></li>
 			<li data-stage="ready"><span>—</span><strong>加载游戏</strong><small id="loadDetail">game.zip</small></li>
 			<li data-stage="coarse" hidden><span>—</span><strong>编译游戏</strong><small>Web Worker</small></li>
-			<li data-stage="go" hidden><span>—</span><strong>XGo → Go</strong><small>生成 Go 源码</small></li>
-			<li data-stage="ssa" hidden><span>—</span><strong>Go → Go SSA</strong><small>类型检查与 SSA 构建</small></li>
-			<li data-stage="ir" hidden><span>—</span><strong>Go SSA → LLVM IR</strong><small>LLGo</small></li>
-			<li data-stage="compiled" hidden><span>—</span><strong>LLVM IR → game.wasm</strong><small>LLVM · LLD · Asyncify</small></li>
-			<li data-stage="started"><span>—</span><strong>运行游戏</strong><small>浏览器 WebAssembly</small></li>
+			<li data-stage="go"><span>—</span><strong>XGo → Go</strong><small>生成 Go 源码</small></li>
+			<li data-stage="ssa"><span>—</span><strong>Go → Go SSA</strong><small>类型检查与 SSA 构建</small></li>
+			<li data-stage="ir"><span>—</span><strong>Go SSA → LLVM IR</strong><small>LLGo</small></li>
+			<li data-stage="compiled"><span>—</span><strong>LLVM IR → game.wasm</strong><small>LLVM · LLD · Asyncify</small></li>
+			<li data-stage="started"><span>—</span><strong>运行游戏</strong><small title="ispx.Run → interp.Context.Run → WebAssembly.Module / Instance">LLGo → 浏览器 WebAssembly</small></li>
 		</ol>
 	</section>
 
