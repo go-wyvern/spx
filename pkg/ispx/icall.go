@@ -1,4 +1,4 @@
-//go:build !llgo && !goplus.ifacefuncval
+//go:build !ispx_go2wasm && !llgo && !goplus.ifacefuncval
 
 package ispx
 

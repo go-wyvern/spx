@@ -1,3 +1,5 @@
+//go:build !ispx_go2wasm
+
 /*
  * Copyright (c) 2021-2026 The XGo Authors (xgo.dev). All rights reserved.
  *

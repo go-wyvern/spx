@@ -68,6 +68,17 @@ GameRunner.prototype.runLogicWasm = function () {
   })
 }
 
+// Newer Web runners start the logic module in one step. v4.0.4 invokes
+// loadLogicWasm and runLogicWasm separately.
+if (GameRunner.prototype.startLogicWasm) {
+  GameRunner.prototype.startLogicWasm = async function (logicReady) {
+    if (this.go) return
+    await this.loadLogicWasm(logicReady)
+    this.runLogicWasm()
+    this.go = this.logicWasmInstance
+  }
+}
+
 const buildOriginalProject = GameRunner.prototype.buildGame
 GameRunner.prototype.buildGame = async function (files) {
   if (this.pendingStops > 0) return

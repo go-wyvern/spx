@@ -18,15 +18,15 @@
 
 package main
 
-import (
-	"github.com/goplus/ixgo"
-	"github.com/goplus/spx/v4/pkg/ispx"
-)
+import "github.com/goplus/spx/v4/pkg/ispx"
 
 func main() {
-	ctx := ispx.NewContext(ixgo.SupportMultipleInterp | ixgo.EnableCachedReg)
+	ctx, keepAlive := webContext()
 	if err := ispx.Init(ctx); err != nil {
 		panic(err)
 	}
-	select {}
+	// The standard Go Wasm runtime must stay alive. go2wasm returns to the JS event loop.
+	if keepAlive {
+		select {}
+	}
 }

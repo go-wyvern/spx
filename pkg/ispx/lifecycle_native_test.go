@@ -55,7 +55,7 @@ func TestInitRejectsWidgetPatch(t *testing.T) {
 	if err := Init(ctx); !errors.Is(err, rejected) {
 		t.Fatalf("Init() = %v, want wrapped patch error", err)
 	}
-	if ixgoCtx != nil {
+	if activeContext != nil {
 		t.Fatal("Init published the context after the patch was rejected")
 	}
 }

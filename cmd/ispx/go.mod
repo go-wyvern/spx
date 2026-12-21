@@ -3,16 +3,18 @@ module github.com/goplus/spx/v4/cmd/ispx
 go 1.26.0
 
 require (
+	github.com/go-wyvern/go2wasm v0.0.0-20261221124334-4ca14b4a70bc
 	github.com/goplus/ixgo v1.2.12
+	github.com/goplus/mod v0.22.1
 	github.com/goplus/spx/v4 v4.0.0
+	github.com/goplus/xgo v1.8.0
+	golang.org/x/tools v0.53.0
 )
 
 require (
 	github.com/goplus/gogen v1.26.6 // indirect
-	github.com/goplus/mod v0.22.1 // indirect
 	github.com/goplus/reflectx v1.8.6 // indirect
 	github.com/goplus/spbase v0.1.1 // indirect
-	github.com/goplus/xgo v1.8.0 // indirect
 	github.com/qiniu/x v1.19.3 // indirect
 	github.com/visualfc/funcval v0.1.5 // indirect
 	github.com/visualfc/gid v0.3.6 // indirect
@@ -22,7 +24,6 @@ require (
 	golang.org/x/mod v0.43.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
-	golang.org/x/tools v0.53.0 // indirect
 )
 
 replace github.com/goplus/spx/v4 => ../..

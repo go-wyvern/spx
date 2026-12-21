@@ -1,4 +1,4 @@
-//go:build js && wasm
+//go:build js && wasm && !ispx_go2wasm
 
 /*
  * Copyright (c) 2021 The XGo Authors (xgo.dev). All rights reserved.
@@ -218,7 +218,7 @@ func TestStartFailureCancelsPreparedInputSession(t *testing.T) {
 					t.Fatal(err)
 				}
 				mu.Lock()
-				ixgoCtx, ixgoInterp = ctx, interp
+				activeContext, builtProgram = ctx, interp
 				mu.Unlock()
 				if result := start.Invoke(); !result.IsNull() {
 					t.Fatalf("first ispx_start = %v, want null", result)
@@ -359,7 +359,7 @@ func TestExportedBuildValidatesAndBuildsFiles(t *testing.T) {
 		t.Fatalf("successful build = %v, want nil", result)
 	}
 	mu.Lock()
-	built := ixgoInterp != nil
+	built := builtProgram != nil
 	mu.Unlock()
 	if !built {
 		t.Fatal("JavaScript build did not publish an interpreter")
@@ -458,7 +458,7 @@ func TestExportedStartReportsInterpreterFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	mu.Lock()
-	ixgoCtx, ixgoInterp = ctx, interp
+	activeContext, builtProgram = ctx, interp
 	mu.Unlock()
 	messages := make(chan string, 1)
 	reset := make(chan struct{}, 1)

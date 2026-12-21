@@ -1,15 +1,16 @@
-//go:build js && wasm && ispx_bench && !ispx_precompiled
+//go:build js && wasm && ispx_go2wasm && ispx_bench && !ispx_precompiled
 
-package main
+package ispx
 
 import (
 	"encoding/json"
 	"fmt"
 	"syscall/js"
-	"testing/fstest"
+
+	"github.com/goplus/spx/v4/pkg/ispx/internal/memfs"
 )
 
-// Benchmark-only entry points measure the same compileSources path used by
+// Benchmark-only entry points measure the same compileGo path used by
 // ispx_build, excluding the source copy and Wasm instantiation on both sides.
 func init() {
 	js.Global().Set("go2wasm_transpile_bench", js.FuncOf(func(_ js.Value, args []js.Value) any {
@@ -20,9 +21,13 @@ func init() {
 		if err := json.Unmarshal([]byte(args[0].String()), &scripts); err != nil {
 			return js.Global().Get("Error").New(err.Error())
 		}
+		files := memfs.FS{}
+		for name, src := range scripts {
+			files[name] = []byte(src)
+		}
 		clock := js.Global().Get("performance")
 		started := clock.Call("now").Float()
-		source, err := transpile(scripts)
+		source, err := activeContext.Transpile(parserFS{files})
 		elapsed := clock.Call("now").Float() - started
 		if err != nil {
 			return js.Global().Get("Error").New(err.Error())
@@ -34,7 +39,7 @@ func init() {
 	js.Global().Set("go2wasm_prepare_bench", js.FuncOf(func(js.Value, []js.Value) any {
 		clock := js.Global().Get("performance")
 		start := clock.Call("now").Float()
-		_, err := originalCompiler()
+		_, err := activeContext.prepareCompiler()
 		elapsed := clock.Call("now").Float() - start
 		if err != nil {
 			return js.Global().Get("Error").New(err.Error())
@@ -51,7 +56,7 @@ func init() {
 		}
 		clock := js.Global().Get("performance")
 		start := clock.Call("now").Float()
-		wasm, err := compileSources(fstest.MapFS{"xgo_autogen.go": &fstest.MapFile{Data: data}})
+		wasm, err := activeContext.compileGo(map[string][]byte{"xgo_autogen.go": data})
 		elapsed := clock.Call("now").Float() - start
 		if err != nil {
 			return js.Global().Get("Error").New(fmt.Sprint(err))

@@ -1,6 +1,6 @@
 # Web interpreter development
 
-The Web interpreter has two Go modules. The [go2wasm Host](go2wasm/README.md) has a separate build for linked WebAssembly games.
+The Web interpreter has two Go modules. The base module can use ixgo or go2wasm.
 
 | Module | Purpose |
 | --- | --- |
@@ -80,3 +80,20 @@ make generate-runtime
 ```
 
 After either switch, run the AI native and WASM tests above, `go test ./cmd/spx/internal/command/builderai/...` from the repository root, and `bash cmd/ispx/build.sh --ai`. Commit the module files, generated CLI metadata, and AI registration changes together. Changes to the upstream API may also require adapting the bridge and its tests.
+
+## Running the base interpreter with go2wasm
+
+The `--go2wasm` profile uses the same `cmd/ispx/main.go` entry and `pkg/ispx` bridge, resource filesystem, input sessions and lifecycle. `ispx_go2wasm` replaces the ixgo backend at build time. The command passes the XGo frontend and go2wasm compiler to `ispx.Init`. They stay private to the Host. The Guest registers its main function during `BuildFS`, and `Run` calls it from the original startup goroutine.
+
+From the SPX repository root, run
+
+```sh
+export GO2WASM_COMPILER_DIR=/absolute/path/to/go2wasm
+export SPX_ISPX_OUT=/tmp/ispx-go2wasm
+SPX_WEB_VERSION=v4.0.4 bash cmd/ispx/build.sh --go2wasm
+node cmd/ispx/tests/go2wasm.mjs "$SPX_ISPX_OUT"
+```
+
+Use the matching Web release. The build takes `cmd/ispx` and `pkg/ispx` from this checkout and uses the release's SPX and scratchcompat bindings for its renderer. The default `SPX_WEB_VERSION=dev` uses the whole checkout and requires the matching development engine. Copy `ispx.wasm`, `javascript.js` and `native.js` into the go2wasm player and load `native.js` after `game.js`. Keep the ixgo reference release unchanged.
+
+The Host accepts SPX sources, generated Go, or a precompiled `game.wasm` linked with the exact Host. Set `GO2WASM_RUNNER_BENCH=1` for the three timing callbacks. `GO2WASM_RUNNER_PRECOMPILED=1` omits the source compiler and requires precompiled games.

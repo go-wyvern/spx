@@ -1,4 +1,4 @@
-//go:build js && wasm && !ispx_precompiled
+//go:build js && wasm && ispx_go2wasm && !ispx_precompiled
 
 package main
 
@@ -8,17 +8,22 @@ import (
 	"fmt"
 	"go/token"
 	"go/types"
-	"sort"
 	"syscall/js"
 
+	"github.com/go-wyvern/go2wasm/compiler"
 	"github.com/goplus/mod/modfile"
+	"github.com/goplus/spx/v4/internal/spxproject"
+	"github.com/goplus/spx/v4/pkg/ispx"
 	"github.com/goplus/xgo/cl"
 	"github.com/goplus/xgo/parser"
-	"github.com/goplus/xgo/parser/fsx/memfs"
 	"golang.org/x/tools/go/gcexportdata"
 )
 
-const spxPath = "github.com/goplus/spx/v4"
+// Keep the compiler and the XGo frontend out of the shared package graph.
+// Only the host needs them. Each guest imports pkg/ispx to register main.
+func webContext() (*ispx.Context, bool) {
+	return &ispx.Context{Compiler: compiler.New(), Transpile: transpile}, false
+}
 
 type xgoImporter struct {
 	fset    *token.FileSet
@@ -60,25 +65,14 @@ func init() {
 }
 
 // transpile compiles the project's root .spx files to a single Go main package.
-func transpile(files map[string]string) (src []byte, err error) {
+func transpile(fs ispx.ProjectFS) (src []byte, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			src, err = nil, fmt.Errorf("XGo compilation failed: %v", r)
 		}
 	}()
 
-	// Match SPX's gox.mod. The project and its sprites share the .spx suffix.
-	project := &modfile.Project{
-		Ext: ".spx", Class: "Game",
-		Works:    []*modfile.Class{{Ext: ".spx", Class: "SpriteImpl", Embedded: true}},
-		PkgPaths: []string{spxPath, "math"},
-	}
-	names := make([]string, 0, len(files))
-	for name := range files {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	fs := memfs.New(map[string][]string{".": names}, files)
+	project := spxproject.New()
 	fset := token.NewFileSet()
 	pkgs, err := parser.ParseFSDir(fset, fs, ".", parser.Config{
 		ClassInfo: func(name string) (map[string]int, bool, bool) {
