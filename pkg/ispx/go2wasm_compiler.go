@@ -1,5 +1,3 @@
-//go:build !ispx_precompiled
-
 package ispx
 
 import (
@@ -10,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/go-wyvern/go2wasm/compiler"
-	"github.com/go-wyvern/go2wasm/exec"
 	"github.com/goplus/mod/modfile"
 	"github.com/goplus/spx/v4/internal/spxproject"
 	"github.com/goplus/xgo/cl"
@@ -78,5 +75,3 @@ func compileSources(ctx *Context, fsys fs.FS) ([]byte, error) {
 	}
 	return ctx.CompileFiles(generated)
 }
-
-func guestCompiler() exec.Compiler { return compiler.New() }

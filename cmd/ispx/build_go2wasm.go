@@ -37,9 +37,6 @@ func main() {
 func build(output string) error {
 	args := []string{"list", "-mod=mod", "-deps", "-json=ImportPath,Dir,GoFiles,EmbedFiles,Standard"}
 	tags := "go2wasm_wide"
-	if os.Getenv("GO2WASM_RUNNER_PRECOMPILED") == "1" {
-		tags += ",ispx_precompiled"
-	}
 	if extra := os.Getenv("SPX_ISPX_TAGS"); extra != "" {
 		tags += "," + extra
 	}

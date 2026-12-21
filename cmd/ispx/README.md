@@ -1,6 +1,10 @@
 # Web host development
 
-Both Web profiles compile the host and guest with go2wasm.
+This fork supplies the Web host source. The go2wasm benchmark checks out a pinned SPX revision and passes its compiler checkout through `GO2WASM_COMPILER_DIR`. It builds `ispx.wasm` and the matching guests for each compiler revision. A change in go2wasm can change the host binary even when the SPX sources are unchanged.
+
+The upstream CI suite is manual in this fork. There is no standalone SPX build on push or pull request. Native launchers are outside the scope of this fork.
+
+## Web profiles
 
 | Module | Purpose |
 | --- | --- |
@@ -34,7 +38,7 @@ Build selection and failure handling can be tested without downloading Go depend
 python3 cmd/ispx/build_test.py
 ```
 
-CI generates and validates the base host, including the Web smoke test. To test AI locally, select the Go version from `internal/release/runtime.lock.json` using `GOTOOLCHAIN`, put Node on `PATH`, and run the following commands.
+To test AI locally, select the Go version from `internal/release/runtime.lock.json` using `GOTOOLCHAIN`, put Node on `PATH`, and run the following commands.
 
 ```sh
 cd cmd/ispx/ai
@@ -94,18 +98,8 @@ SPX_WEB_VERSION=v4.0.4 bash cmd/ispx/build.sh --go2wasm
 node cmd/ispx/tests/go2wasm.mjs "$SPX_ISPX_OUT"
 ```
 
-Use the matching Web release. The build takes `cmd/ispx` and `pkg/ispx` from this checkout and uses the release's SPX and scratchcompat bindings for its renderer. The default `SPX_WEB_VERSION=dev` uses the whole checkout and requires the matching development engine. Copy `ispx.wasm`, `javascript.js` and `native.js` into the go2wasm player and load `native.js` after `game.js`.
+Without `GO2WASM_COMPILER_DIR`, a standalone local build uses the compiler pinned by `cmd/ispx/go.mod`. Use the matching Web release. The build takes `cmd/ispx` and `pkg/ispx` from this checkout and uses the release's SPX and scratchcompat bindings for its renderer. The default `SPX_WEB_VERSION=dev` uses the whole checkout and requires the matching development engine. Copy `ispx.wasm`, `javascript.js` and `native.js` into the go2wasm player and load `native.js` after `game.js`.
 
 Use `node cmd/ispx/tests/go2wasm.mjs "$SPX_ISPX_OUT" --ai` to test the AI profile built with `--ai` and development bindings.
 
-The Host accepts SPX sources, generated Go, or a precompiled `game.wasm` linked with the exact Host. `GO2WASM_RUNNER_PRECOMPILED=1` omits the source compiler and requires precompiled games.
-
-## Running native tests
-
-The native shared library embeds its host when built by `cmd/ispxnative/build.sh`. The native test script prepares the host once. For a targeted test from the repository root, run
-
-```sh
-out="$(mktemp -d)"
-GO2WASM_RUNNER_PRECOMPILED=1 SPX_ISPX_OUT="$out" bash cmd/ispx/build.sh --base
-SPX_ISPX_HOST="$out/ispx.wasm" go test -tags go2wasm_wide ./pkg/ispx ./cmd/ispxnative
-```
+The Host accepts SPX sources, generated Go, or a precompiled `game.wasm` linked with the exact Host.

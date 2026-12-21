@@ -1,12 +1,10 @@
 name: CI
 run-name: >-
   ${{ github.event_name == 'pull_request' && format('CI for PR #{0} into {1}', github.event.pull_request.number, github.base_ref) || '' }}
+# go-wyvern/spx supplies source. The compiler benchmark builds ispx.wasm
+# for its specific go2wasm revision. Keep the upstream suite manual here.
 on:
-  push:
-    branches-ignore: ['gh-readonly-queue/**']
-    tags: ['**']
-  pull_request:
-  merge_group:
+  workflow_dispatch:
 
 permissions:
   contents: read

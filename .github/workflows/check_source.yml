@@ -72,13 +72,6 @@ jobs:
         shell: bash
         run: bash .github/scripts/ci/test_go_coverage.sh web-interpreter
 
-      - name: Test linked Web interpreter
-        shell: bash
-        run: |
-          export SPX_ISPX_OUT="$RUNNER_TEMP/ispx"
-          bash cmd/ispx/build.sh --base
-          node cmd/ispx/tests/go2wasm.mjs "$SPX_ISPX_OUT"
-
       - name: Test Web ABI memory ownership
         env:
           GDSPX_SANITIZERS: address,undefined

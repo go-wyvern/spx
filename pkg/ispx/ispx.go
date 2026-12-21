@@ -50,7 +50,7 @@ func ConfigureFilesystemRoots(projectDir, assetDir string) error {
 	return engine.SetFilesystemRoots(projectDir, assetDir)
 }
 
-// Init binds ispx to the running host. A nil context selects the platform default.
+// Init binds ispx to the running host. A nil context selects the current Web host.
 func Init(ctx *Context) error {
 	mu.Lock()
 	defer mu.Unlock()
