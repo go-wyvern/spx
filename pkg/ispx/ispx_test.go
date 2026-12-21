@@ -1,4 +1,4 @@
-//go:build !ispx_go2wasm
+//go:build !js
 
 /*
  * Copyright (c) 2021 The XGo Authors (xgo.dev). All rights reserved.
@@ -19,227 +19,94 @@
 package ispx
 
 import (
-	"errors"
-	"go/types"
 	"io"
 	"os"
-	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"testing/fstest"
 
-	"github.com/goplus/ixgo"
-	"github.com/goplus/ixgo/xgobuild"
-	"github.com/goplus/reflectx"
-	"github.com/goplus/spx/v4"
 	spxfs "github.com/goplus/spx/v4/fs"
-	"github.com/goplus/spx/v4/fs/asset"
 )
 
-type interpreterImportFailure struct {
-	types.Importer
-	err error
-}
+var testContext = sync.OnceValues(defaultContext)
 
-func TestNewContextMethodChecker(t *testing.T) {
-	type stage struct{ spx.Game }
-	receiver := reflect.TypeFor[stage]()
-	host := reflect.TypeFor[spx.Game]().PkgPath()
-	ctx := NewContext(0)
-	check := ctx.MethodChecker(ctx, nil)
-	capacity, _, _ := ixgo.IcallStat()
-	for _, tc := range []struct {
-		name, pkg string
-		funcID    int
-		want      bool
-	}{
-		{"getAllShapes", host, 1, true}, // ShapeGetter, used by GetWidget
-		{"onUpdate", host, 1, true},     // anonymous host interface
-		{"privateHelper", host, 1, capacity == 0},
-		{"privateHelper", host, 0, true},
-		{"privateHelper", "other/pkg", 1, true},
-		{"privateHelper", receiver.PkgPath(), 0, false}, // ixgo's default
-		{"Show", host, 1, true},
-		{"MainEntry", receiver.PkgPath(), 0, true},
-	} {
-		method := reflectx.Method{Name: tc.name, PkgPath: tc.pkg, FuncId: tc.funcID}
-		if got := check(receiver, method); got != tc.want {
-			t.Errorf("check(%s.%s, FuncId %d) = %v, want %v", tc.pkg, tc.name, tc.funcID, got, tc.want)
-		}
-	}
-}
-
-func TestNewContextLoadAllImethod(t *testing.T) {
-	if ctx := NewContext(ixgo.OptionLoadAllImethod); ctx.MethodChecker != nil {
-		t.Fatal("OptionLoadAllImethod installed a method filter")
-	}
-}
-
-func TestInterpreterInit(t *testing.T) {
-	for _, name := range []string{"default", "custom", "missing lookup"} {
-		t.Run(name, func(t *testing.T) {
-			isolateInterpreter(t)
-			custom := name == "custom"
-			var ctx *ixgo.Context
-			var options []InitOption
-			if name != "default" {
-				ctx = ixgo.NewContext(ixgo.SupportMultipleInterp | xgobuild.StaticLoad)
-				ctx.Lookup = nil
-			}
-			if custom {
-				ctx.Lookup = func(root, path string) (string, bool) { return "custom-lookup", false }
-				options = append(options, WithSSAOptimization())
-			}
-			if err := Init(ctx, options...); err != nil {
-				t.Fatal(err)
-			}
-			if activeContext == nil || activeContext.Lookup == nil || optimizeSSA != custom {
-				t.Fatalf("initialization state: context=%v, optimize=%v", activeContext, optimizeSSA)
-			}
-			if custom {
-				if activeContext != ctx {
-					t.Fatal("Init replaced the supplied context")
-				}
-				if dir, ok := ctx.Lookup("root", "pkg"); dir != "custom-lookup" || ok {
-					t.Fatalf("custom lookup = %q, %v", dir, ok)
-				}
-			} else if name == "missing lookup" {
-				if dir, ok := activeContext.Lookup("root", "missing"); dir != "" || ok {
-					t.Fatalf("default lookup = %q, %v", dir, ok)
-				}
-			}
-			if activeContext.SourcePackage("github.com/goplus/spx/v4@patch") == nil {
-				t.Fatal("Init did not register the generic widget patch")
-			}
-			requireInterpreterPanic(t, "ispx: already initialized", func() { _ = Init(nil) })
-		})
-	}
-}
-
-func TestInitKeepsSuppliedMethodChecker(t *testing.T) {
+func initTestInterpreter(t *testing.T) {
+	t.Helper()
 	isolateInterpreter(t)
-	ctx := ixgo.NewContext(0)
+	ctx, err := testContext()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := Init(ctx); err != nil {
 		t.Fatal(err)
 	}
-	method := reflectx.Method{Name: "privateHelper", PkgPath: reflect.TypeFor[spx.Game]().PkgPath(), FuncId: 1}
-	if !ctx.MethodChecker(ctx, nil)(reflect.TypeFor[testing.T](), method) {
-		t.Fatal("Init filtered a method allowed by the supplied context")
-	}
-}
-
-func TestConfigureFilesystemRoots(t *testing.T) {
-	isolateInterpreter(t)
-	if err := ConfigureFilesystemRoots("", ""); err == nil || !strings.Contains(err.Error(), "project root is empty") {
-		t.Fatalf("empty roots = %v, want engine validation error", err)
-	}
-	activeContext = &ixgo.Context{}
-	if err := ConfigureFilesystemRoots("/unused/project", "/unused/assets"); err == nil || !strings.Contains(err.Error(), "before Init") {
-		t.Fatalf("initialized roots = %v, want lifecycle rejection", err)
-	}
-	activeContext = nil
-}
-
-func TestInterpreterLifecycleGuards(t *testing.T) {
-	isolateInterpreter(t)
-	requireInterpreterPanic(t, "ispx: not initialized", func() { _ = Build(nil) })
-	requireInterpreterPanic(t, "ispx: not built", func() { _, _ = Run() })
-	if err := Shutdown(); err != nil {
-		t.Fatalf("idle Shutdown() = %v", err)
-	}
-}
-
-func TestInterpreterBuildMissingFunctionBody(t *testing.T) {
-	initTestInterpreter(t)
-	err := Build(map[string][]byte{"main.xgo": []byte("func missing()\nfunc main() { missing() }\n")})
-	if err == nil || !strings.Contains(err.Error(), "failed to create interp") || !strings.Contains(err.Error(), "missing function body") {
-		t.Fatalf("Build() = %v, want missing function body error", err)
-	}
-	if builtProgram != nil {
-		t.Fatal("failed Build published an interpreter")
-	}
+	requireInterpreterPanic(t, "ispx: already initialized", func() { _ = Init(nil) })
 }
 
 func TestInterpreterBuildLoadError(t *testing.T) {
 	initTestInterpreter(t)
-	failure := errors.New("interpreter import unavailable")
-	activeContext.Importer = interpreterImportFailure{activeContext.Importer, failure}
-	err := Build(map[string][]byte{"main.xgo": []byte("import \"fmt\"\nfunc main() { fmt.Println(42) }\n")})
-	if err == nil || !strings.Contains(err.Error(), "failed to load XGo source") || !strings.Contains(err.Error(), failure.Error()) {
-		t.Fatalf("Build() = %v, want interpreter load error", err)
-	}
-	if builtProgram != nil {
-		t.Fatal("failed LoadFile published an interpreter")
+	for _, src := range []string{"package main; func main(){unknown()}", "package main; import _ \"example.invalid/unavailable\"; func main(){}"} {
+		if err := Build(map[string][]byte{"main.go": []byte(src)}); err == nil || builtProgram != nil {
+			t.Fatalf("invalid source built: %v", err)
+		}
 	}
 }
-
 func TestInterpreterBuildRunAndRebuild(t *testing.T) {
-	for _, optimized := range []bool{false, true} {
-		name := "default"
-		if optimized {
-			name = "optimized"
+	initTestInterpreter(t)
+	files := fstest.MapFS{
+		"main.xgo":           {Data: []byte("var result int\nfunc main() { result = 6 * 7; if Result()!=42 { panic(42) } }\nfunc Result() int { return result }\n")},
+		"assets/message.txt": {Data: []byte("first")},
+	}
+	assertResource := func(want string) {
+		t.Helper()
+		dir, err := spxfs.Open("assets")
+		if err != nil {
+			t.Fatal(err)
 		}
-		t.Run(name, func(t *testing.T) {
-			var options []InitOption
-			if optimized {
-				options = append(options, WithSSAOptimization())
-			}
-			initTestInterpreter(t, options...)
-			files := fstest.MapFS{
-				"main.xgo":           {Data: []byte("var result int\nfunc main() { result = 6 * 7 }\nfunc Result() int { return result }\n")},
-				"assets/message.txt": {Data: []byte("first")},
-			}
-			assertResource := func(want string) {
-				t.Helper()
-				dir, err := spxfs.Open("assets")
-				if err != nil {
-					t.Fatal(err)
-				}
-				defer dir.Close()
-				file, err := dir.Open("message.txt")
-				if err != nil {
-					t.Fatal(err)
-				}
-				defer file.Close()
-				data, err := io.ReadAll(file)
-				if err != nil || string(data) != want {
-					t.Fatalf("resource = %q, %v, want %q", data, err, want)
-				}
-			}
-			if err := BuildFS(files); err != nil {
-				t.Fatal(err)
-			}
-			assertResource("first")
-			// Resource reads are lazy: BuildFS borrows the supplied filesystem.
-			files["assets/message.txt"].Data = []byte("updated")
-			assertResource("updated")
-			if code, err := Run(); code != 0 || err != nil {
-				t.Fatalf("Run() = %d, %v", code, err)
-			}
-			if result, err := builtProgram.RunFunc("Result"); result != 42 || err != nil || runDone != nil {
-				t.Fatalf("completed run: result=%v, error=%v, done=%v", result, err, runDone)
-			}
-			if err := Build(map[string][]byte{"main.xgo": []byte("this is not valid code")}); err == nil || !strings.Contains(err.Error(), "failed to build XGo source") {
-				t.Fatalf("invalid rebuild = %v", err)
-			}
-			if builtProgram != nil {
-				t.Fatal("failed rebuild retained the released interpreter")
-			}
-			assertResource("updated")
-			if err := Build(map[string][]byte{
-				"main.xgo":           []byte("var result int\nfunc main() { result = 7 }\nfunc Result() int { return result }\n"),
-				"assets/message.txt": []byte("second"),
-			}); err != nil {
-				t.Fatal(err)
-			}
-			assertResource("second")
-			if code, err := Run(); code != 0 || err != nil {
-				t.Fatalf("rebuilt Run() = %d, %v", code, err)
-			}
-			if result, err := builtProgram.RunFunc("Result"); result != 7 || err != nil {
-				t.Fatalf("rebuilt result = %v, %v", result, err)
-			}
-		})
+		defer dir.Close()
+		file, err := dir.Open("message.txt")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer file.Close()
+		data, err := io.ReadAll(file)
+		if err != nil || string(data) != want {
+			t.Fatalf("resource = %q, %v, want %q", data, err, want)
+		}
+	}
+	if err := BuildFS(files); err != nil {
+		t.Fatal(err)
+	}
+	assertResource("first")
+	// Resource reads are lazy: BuildFS borrows the supplied filesystem.
+	files["assets/message.txt"].Data = []byte("updated")
+	assertResource("updated")
+	if code, err := Run(); code != 0 || err != nil {
+		t.Fatalf("Run() = %d, %v", code, err)
+	}
+	if runDone != nil {
+		t.Fatal("still running")
+	}
+	if _, err := Run(); err == nil {
+		t.Fatal("second start without a rebuild succeeded")
+	}
+	if err := Build(map[string][]byte{"main.xgo": []byte("this is not valid code")}); err == nil || !strings.Contains(err.Error(), "failed to build XGo source") {
+		t.Fatalf("invalid rebuild = %v", err)
+	}
+	if builtProgram != nil {
+		t.Fatal("failed rebuild retained the released interpreter")
+	}
+	assertResource("updated")
+	if err := Build(map[string][]byte{
+		"main.xgo":           []byte("var result int\nfunc main() { result = 7; if Result()!=7 { panic(7) } }\nfunc Result() int { return result }\n"),
+		"assets/message.txt": []byte("second"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	assertResource("second")
+	if code, err := Run(); code != 0 || err != nil {
+		t.Fatalf("rebuilt Run() = %d, %v", code, err)
 	}
 }
 
@@ -296,14 +163,8 @@ func TestReadmeTutorialExamplesMatchSource(t *testing.T) {
 }
 
 func TestBuildAutoClosureConditions(t *testing.T) {
-	ctx := ixgo.NewContext(xgobuild.StaticLoad)
-	for _, path := range preloadImportPaths {
-		if _, err := ctx.Loader.Import(path); err != nil {
-			t.Fatalf("import %q: %v", path, err)
-		}
-	}
-
-	source, err := xgobuild.BuildFSDir(ctx, parserFS{fstest.MapFS{
+	initTestInterpreter(t)
+	source, err := transpile(activeContext, fstest.MapFS{
 		"main.spx": {Data: []byte(`n := 0
 repeatUntil n > 0, => {
 	n++
@@ -315,7 +176,7 @@ onCond score >= 3, => {
 	score++
 }
 `)},
-	}}, ".")
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -342,51 +203,4 @@ onKey KeySpace, => {
 	}); err != nil {
 		t.Fatalf("build sprite drag modes with embedded runtime types: %v", err)
 	}
-}
-
-func (i interpreterImportFailure) Import(path string) (*types.Package, error) {
-	if path == "fmt" {
-		return nil, i.err
-	}
-	return i.Importer.Import(path)
-}
-
-func initTestInterpreter(t *testing.T, options ...InitOption) {
-	t.Helper()
-	isolateInterpreter(t)
-	if err := Init(nil, options...); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// Lifecycle tests own the package singleton and release every interpreter they
-// build. None may run in parallel with another interpreter lifecycle test.
-func isolateInterpreter(t *testing.T) {
-	t.Helper()
-	mu.Lock()
-	previousCtx, previousInterp, previousDone, previousOptimize := activeContext, builtProgram, runDone, optimizeSSA
-	activeContext, builtProgram, runDone, optimizeSSA = nil, nil, nil, false
-	mu.Unlock()
-	t.Cleanup(func() {
-		mu.Lock()
-		defer mu.Unlock()
-		if runDone != nil {
-			t.Error("test left an interpreter running")
-		}
-		if builtProgram != nil {
-			builtProgram.UnsafeRelease()
-		}
-		activeContext, builtProgram, runDone, optimizeSSA = previousCtx, previousInterp, previousDone, previousOptimize
-		spxfs.RegisterSchema("", asset.Open)
-	})
-}
-
-func requireInterpreterPanic(t *testing.T, want string, fn func()) {
-	t.Helper()
-	defer func() {
-		if got := recover(); got != want {
-			t.Errorf("panic = %v, want %q", got, want)
-		}
-	}()
-	fn()
 }

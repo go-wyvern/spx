@@ -22,6 +22,9 @@ xgo_autogen*.go
 *.so
 *.dylib
 *.wasm
+/cmd/ispx/ispx.wasm.build.json
+/cmd/ispx/javascript.js
+/cmd/ispx/native.js
 *.test
 *.out
 

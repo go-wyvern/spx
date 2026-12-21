@@ -1,5 +1,3 @@
-//go:build js && wasm && ispx_go2wasm
-
 package ispx
 
 import (
@@ -16,9 +14,9 @@ func TestGuestSelection(t *testing.T) {
 		{"game.wasm": wasm, "main.spx": []byte("?"), "go2wasm.json": []byte("?")},
 		{"go2wasm.json": []byte(`{"guest":"Z3Vlc3Q="}`), "main.spx": []byte("?")},
 	} {
-		got, err := ctx.gameBytes(files)
-		if err != nil || !bytes.Equal(got, wasm) {
-			t.Fatalf("gameBytes = %q, %v", got, err)
+		got, err := loadProject(ctx, files)
+		if err != nil || !bytes.Equal(got.Wasm, wasm) {
+			t.Fatalf("loadProject = %v, %v", got, err)
 		}
 	}
 	for _, files := range []memfs.FS{
@@ -27,22 +25,8 @@ func TestGuestSelection(t *testing.T) {
 		{"go2wasm.json": []byte("?")},
 		{"main.spx": []byte("?")},
 	} {
-		if _, err := ctx.gameBytes(files); err == nil {
+		if _, err := loadProject(ctx, files); err == nil {
 			t.Errorf("accepted invalid files %v", files)
 		}
-	}
-}
-
-func TestRegistrationDoesNotStartTheGame(t *testing.T) {
-	called := 0
-	for i := 0; i < 2; i++ {
-		entry := registerGuest(func() { RegisterGuest(func() { called++ }) })
-		if entry == nil || called != i || registering != nil {
-			t.Fatal("registration must only capture main")
-		}
-		entry()
-	}
-	if called != 2 {
-		t.Fatal("missing call to main")
 	}
 }

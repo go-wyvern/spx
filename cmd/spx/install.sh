@@ -149,6 +149,7 @@ install_web_runtime() {
     rm -rf "$gopath_bin_dir/ispx"
     mkdir -p "$gopath_bin_dir/ispx"
     cp ../ispx/web/* "$gopath_bin_dir/ispx/"
+    cp ../ispx/javascript.js "$gopath_bin_dir/ispx/"
     echo "Installed ispx web runtime to $gopath_bin_dir/ispx/"
 }
 

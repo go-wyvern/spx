@@ -21,12 +21,7 @@ package main
 import "github.com/goplus/spx/v4/pkg/ispx"
 
 func main() {
-	ctx, keepAlive := webContext()
-	if err := ispx.Init(ctx); err != nil {
+	if err := ispx.Init(nil); err != nil {
 		panic(err)
-	}
-	// The standard Go Wasm runtime must stay alive. go2wasm returns to the JS event loop.
-	if keepAlive {
-		select {}
 	}
 }

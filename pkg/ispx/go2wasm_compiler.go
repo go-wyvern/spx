@@ -1,42 +1,53 @@
-//go:build js && wasm && ispx_go2wasm
+//go:build !ispx_precompiled
 
 package ispx
 
 import (
 	"errors"
 	"fmt"
+	"go/token"
 	"io/fs"
 	"strings"
-	"syscall/js"
+
+	"github.com/go-wyvern/go2wasm/compiler"
+	"github.com/go-wyvern/go2wasm/exec"
+	"github.com/goplus/mod/modfile"
+	"github.com/goplus/spx/v4/internal/spxproject"
+	"github.com/goplus/xgo/cl"
+	"github.com/goplus/xgo/x/build"
 )
 
-// The type interface comes from the running module's custom section. It is
-// supplied by the player before main, so the compiler never embeds itself or
-// assumes that another host has the same memory layout.
-func (ctx *Context) prepareCompiler() (func(map[string][]byte) ([]byte, error), error) {
-	if ctx.compileGuest != nil {
-		return ctx.compileGuest, nil
-	}
-	value := js.Global().Get("ispx_host_interface")
-	if value.IsUndefined() || value.IsNull() {
-		return nil, errors.New("missing running host type interface")
-	}
-	data := make([]byte, value.Length())
-	if js.CopyBytesToGo(data, value) != len(data) {
-		return nil, errors.New("invalid host type interface")
-	}
-	build, err := ctx.Compiler.PrepareGuests(data)
-	if err != nil {
-		return nil, err
-	}
-	ctx.compileGuest = build
-	return build, nil
+func init() {
+	cl.SetDebug(cl.FlagNoMarkAutogen)
+	RegisterProject(spxproject.New())
 }
 
-func (ctx *Context) compileSources(fsys fs.FS) ([]byte, error) {
-	if ctx.Compiler == nil || ctx.Transpile == nil {
-		return nil, errors.New("this player requires a precompiled game.wasm")
+// RegisterProject configures XGo class files and optional command-specific
+// auto-imports. Call it before Init.
+func RegisterProject(p *modfile.Project) {
+	project := build.RegisterClassFileType(p.Ext, p.Class, p.Works, p.PkgPaths...)
+	*project = *p
+}
+
+// BuildFS serializes access to the project compiler. Reuse the host's
+// declarations across rebuilds without retaining project ASTs.
+var xgoHost *Context
+var xgoCompiler *build.Context
+
+func transpile(ctx *Context, fsys fs.FS) ([]byte, error) {
+	if xgoHost != ctx {
+		fset := token.NewFileSet()
+		importer, err := compiler.NewHostImporter(ctx.HostInterface(), fset)
+		if err != nil {
+			return nil, err
+		}
+		xgoCompiler = build.NewContext(importer, fset)
+		xgoHost = ctx
 	}
+	return xgoCompiler.BuildFSDir(parserFS{fsys}, ".")
+}
+
+func compileSources(ctx *Context, fsys fs.FS) (*exec.Package, error) {
 	files, err := fs.ReadDir(fsys, ".")
 	if err != nil {
 		return nil, err
@@ -47,13 +58,12 @@ func (ctx *Context) compileSources(fsys fs.FS) ([]byte, error) {
 			continue
 		}
 		name := file.Name()
-		if strings.HasSuffix(name, ".spx") {
-			source, err := ctx.Transpile(parserFS{fsys})
+		if strings.HasSuffix(name, ".spx") || strings.HasSuffix(name, ".xgo") {
+			source, err := transpile(ctx, fsys)
 			if err != nil {
-				return nil, fmt.Errorf("XGo: %w", err)
+				return nil, fmt.Errorf("failed to build XGo source: %w", err)
 			}
-			generated = map[string][]byte{"xgo_autogen.go": source}
-			break
+			return ctx.LoadFile("xgo_autogen.go", source)
 		}
 		if strings.HasSuffix(name, ".go") {
 			data, err := fs.ReadFile(fsys, name)
@@ -66,14 +76,7 @@ func (ctx *Context) compileSources(fsys fs.FS) ([]byte, error) {
 	if len(generated) == 0 {
 		return nil, errors.New("expected .spx scripts, generated Go, or game.wasm")
 	}
-	return ctx.compileGo(generated)
+	return ctx.LoadFiles(generated)
 }
 
-func (ctx *Context) compileGo(generated map[string][]byte) ([]byte, error) {
-	generated["go2wasm_entry.go"] = []byte(guestEntrySource)
-	build, err := ctx.prepareCompiler()
-	if err != nil {
-		return nil, err
-	}
-	return build(generated)
-}
+func guestCompiler() exec.Compiler { return compiler.New() }

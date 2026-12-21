@@ -15,7 +15,7 @@ function originalHostInterface(module) {
   result.set(prefix, 8)
   result.set(name, 8 + prefix.length)
   result.set(metadata, 8 + prefix.length + name.length)
-  return { metadata, wasm: result }
+  return result
 }
 GameRunner.prototype.loadLogicWasm = async function (logicReady) {
   const [{ instantiateHost }, module] = await Promise.all([
@@ -31,8 +31,7 @@ GameRunner.prototype.loadLogicWasm = async function (logicReady) {
 GameRunner.prototype.runLogicWasm = function () {
   const host = this.logicWasmInstance.exports
   window.ispx_host = host
-  window.ispx_host_interface = this.logicInterface.wasm
-  window.ispx_host_metadata = this.logicInterface.metadata
+  window.ispx_host_interface = this.logicInterface
   host.main()
   let scheduled = false
   const pump = () => {

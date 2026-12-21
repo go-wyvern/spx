@@ -37,7 +37,7 @@ func main() {
 
 func build(output string) error {
 	args := []string{"list", "-mod=mod", "-deps", "-json=ImportPath,Dir,GoFiles,EmbedFiles,Standard"}
-	tags := "go2wasm_wide,ispx_go2wasm"
+	tags := "go2wasm_wide"
 	if os.Getenv("GO2WASM_RUNNER_PRECOMPILED") == "1" {
 		tags += ",ispx_precompiled"
 	}
@@ -69,12 +69,9 @@ func build(output string) error {
 	var app map[string][]byte
 	spxVersion := os.Getenv("SPX_WEB_VERSION")
 	for _, p := range inputs {
-		if p.ImportPath == "github.com/goplus/ixgo" || strings.HasPrefix(p.ImportPath, "github.com/goplus/ixgo/") {
-			return fmt.Errorf("ixgo dependency in go2wasm host: %s", p.ImportPath)
-		}
 		if p.ImportPath == ispxPath {
 			dir, err := os.Stat(p.Dir)
-			expected, err2 := os.Stat("../../pkg/ispx")
+			expected, err2 := os.Stat(os.Getenv("SPX_ISPX_SOURCE"))
 			if err != nil || err2 != nil || !os.SameFile(dir, expected) {
 				return fmt.Errorf("expected checkout pkg/ispx, got %s", p.Dir)
 			}
@@ -101,7 +98,7 @@ func build(output string) error {
 			}
 			files[compiler.EmbedPrefix+filepath.ToSlash(name)] = data
 		}
-		if p.ImportPath == "github.com/goplus/spx/v4/cmd/ispx" {
+		if p.ImportPath == "github.com/goplus/spx/v4/cmd/ispx" || p.ImportPath == "github.com/goplus/spx/v4/cmd/ispx/ai" {
 			app = files
 		} else {
 			deps[p.ImportPath] = files
@@ -116,7 +113,12 @@ func build(output string) error {
 	builder.MaxMemoryPages = 16384
 	builder.Packages = deps
 	started := time.Now()
-	host, err := builder.CompileHostPackages(app, "github.com/goplus/spx/v4", "github.com/goplus/spx/v4/pkg/scratchcompat", ispxPath)
+	shared := []string{"github.com/goplus/spx/v4", "github.com/goplus/spx/v4/pkg/scratchcompat", "github.com/go-wyvern/go2wasm/exec"}
+	const ai = "github.com/goplus/builder/tools/ai"
+	if deps[ai] != nil {
+		shared = append(shared, ai)
+	}
+	host, err := builder.CompileHostPackages(app, shared...)
 	if err != nil {
 		return fmt.Errorf("compile original host: %w", err)
 	}
@@ -128,7 +130,7 @@ func build(output string) error {
 		"spxVersion":    spxVersion,
 		"hostCompileMS": float64(time.Since(started)) / float64(time.Millisecond),
 		"hostBuildTags": strings.Split(tags, ","),
-		"hostPackages":  []string{"github.com/goplus/spx/v4", "github.com/goplus/spx/v4/pkg/scratchcompat", ispxPath},
+		"hostPackages":  shared,
 		"intBits":       64, "wallClock": true, "maxMemoryPages": 16384,
 	})
 	if err != nil {

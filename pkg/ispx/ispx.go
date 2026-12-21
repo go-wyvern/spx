@@ -17,10 +17,12 @@
 package ispx
 
 import (
+	"flag"
 	"fmt"
 	"io/fs"
 	"sync"
 
+	"github.com/go-wyvern/go2wasm/exec"
 	spxfs "github.com/goplus/spx/v4/fs"
 	"github.com/goplus/spx/v4/internal/engine"
 	"github.com/goplus/spx/v4/pkg/ispx/internal/memfs"
@@ -29,24 +31,12 @@ import (
 var (
 	mu            sync.Mutex
 	activeContext *Context
-	builtProgram  *program
+	builtProgram  *exec.Interp
 	runDone       chan struct{}
 )
 
-// InitOption configures initialization.
-type InitOption func(*initOptions)
-
-type initOptions struct {
-	optimizeSSA bool
-}
-
-// WithSSAOptimization enables ixgo's default SSA transformation pipeline before
-// creating the interpreter.
-func WithSSAOptimization() InitOption {
-	return func(options *initOptions) {
-		options.optimizeSSA = true
-	}
-}
+// Context is a reusable compiler and execution context for one shared host.
+type Context = exec.Context
 
 // ConfigureFilesystemRoots sets strict project and asset roots before Init.
 func ConfigureFilesystemRoots(projectDir, assetDir string) error {
@@ -58,24 +48,22 @@ func ConfigureFilesystemRoots(projectDir, assetDir string) error {
 	return engine.SetFilesystemRoots(projectDir, assetDir)
 }
 
-// Init initializes the selected backend once. A nil ctx selects its defaults.
-// The caller must leave ctx unchanged after initialization.
-func Init(ctx *Context, options ...InitOption) error {
+// Init binds the interpreter to the running host. A nil context selects the platform default.
+func Init(ctx *Context) error {
 	mu.Lock()
 	defer mu.Unlock()
-
 	if activeContext != nil {
 		panic("ispx: already initialized")
 	}
-
-	var opts initOptions
-	for _, option := range options {
-		option(&opts)
+	if ctx == nil {
+		var err error
+		ctx, err = defaultContext()
+		if err != nil {
+			return err
+		}
 	}
-
-	var err error
-	activeContext, err = initContext(ctx, opts)
-	return err
+	activeContext = ctx
+	return nil
 }
 
 // Build builds the SPX program from the provided files.
@@ -94,10 +82,17 @@ func BuildFS(fsys fs.FS) error {
 	}
 
 	if builtProgram != nil {
-		releaseProgram(builtProgram)
+		current := builtProgram
 		builtProgram = nil
+		if err := current.Close(); err != nil {
+			return err
+		}
 	}
-	next, err := buildProgram(activeContext, fsys)
+	pkg, err := loadProject(activeContext, fsys)
+	if err != nil {
+		return err
+	}
+	next, err := activeContext.NewInterp(pkg)
 	if err != nil {
 		return err
 	}
@@ -134,7 +129,11 @@ func Run() (exitCode int, err error) {
 		mu.Unlock()
 	}()
 
-	return runProgram(ctx, current)
+	// Each game may define its own flags.
+	previous := flag.CommandLine
+	flag.CommandLine = flag.NewFlagSet(previous.Name(), previous.ErrorHandling())
+	defer func() { flag.CommandLine = previous }()
+	return ctx.RunInterp(current)
 }
 
 // Shutdown requests the game to stop and waits for it to exit.

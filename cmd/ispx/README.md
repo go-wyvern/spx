@@ -1,11 +1,11 @@
 # Web interpreter development
 
-The Web interpreter has two Go modules. The base module can use ixgo or go2wasm.
+Both Web profiles compile the host and guest with go2wasm.
 
 | Module | Purpose |
 | --- | --- |
 | `cmd/ispx` | Base SPX interpreter, with no Builder AI dependency |
-| `cmd/ispx/ai` | Interpreter with Builder AI imports, patches, and generated registrations |
+| `cmd/ispx/ai` | Interpreter with Builder AI auto-import and JavaScript transport |
 
 The browser assets and JavaScript tests remain shared under `cmd/ispx/web` and `cmd/ispx/tests`.
 
@@ -26,11 +26,7 @@ SPX_ISPX_PROFILE=base make build-wasm
 
 Official GitHub release Web bundles (normal, worker, minigame, and miniprogram) and production and development npm packages use only the base interpreter. Builder builds its own AI-enabled interpreter.
 
-The base and AI Web interpreters omit the ixgo bindings for `syscall/js` and `net/http` by default.
-With `syscall/js`, a game can call browser APIs directly.
-If the runner shares an origin with the page hosting it, someone else's game can read or modify that page and access data the site stores in the player's browser.
-With `net/http`, a game can send requests that may carry the player's browser cookies, creating a cross-site request forgery (CSRF) risk.
-Hosts embedding `pkg/ispx` can enable either import for project scripts by blank-importing its binding (`github.com/goplus/ixgo/pkg/syscall/js` or `github.com/goplus/ixgo/pkg/net/http`) in their WebAssembly entry point.
+Only load trusted source projects and guest modules. Guests share the host's memory, function table and browser capabilities. Isolate the player from pages containing sensitive data.
 
 Build selection and failure handling can be tested without downloading Go dependencies:
 
@@ -46,7 +42,7 @@ go test ./...
 GOOS=js GOARCH=wasm go test -exec="\"$(go env GOROOT)/lib/wasm/go_js_wasm_exec\"" ./...
 ```
 
-From the repository root, `make generate` generates bindings and runtime files, then formats all three modules. Use `make generate-runtime` to regenerate the interpreter registrations, the list of private SPX interface methods used by the icall filter, and the CLI dependency metadata.
+From the repository root, `make generate` generates bindings and runtime files, then formats all three modules. Use `make generate-runtime` to regenerate CLI dependency metadata.
 
 ## Switching Builder AI between upstream and a fork
 
@@ -83,7 +79,7 @@ After either switch, run the AI native and WASM tests above, `go test ./cmd/spx/
 
 ## Running the base interpreter with go2wasm
 
-The `--go2wasm` profile uses the same `cmd/ispx/main.go` entry and `pkg/ispx` bridge, resource filesystem, input sessions and lifecycle. `ispx_go2wasm` replaces the ixgo backend at build time. The command passes the XGo frontend and go2wasm compiler to `ispx.Init`. They stay private to the Host. The Guest registers its main function during `BuildFS`, and `Run` calls it from the original startup goroutine.
+The `--go2wasm` flag is an alias for `--base`. The original `pkg/ispx` lifecycle owns resources, input and shutdown. XGo's `x/build` generates Go using declarations from the running host. `exec.Context` compiles and links the guest. During `BuildFS`, the guest registers its main function with `exec.Register`. The original `Run` goroutine calls it and releases the module at exit.
 
 From the SPX repository root, run
 
@@ -94,6 +90,18 @@ SPX_WEB_VERSION=v4.0.4 bash cmd/ispx/build.sh --go2wasm
 node cmd/ispx/tests/go2wasm.mjs "$SPX_ISPX_OUT"
 ```
 
-Use the matching Web release. The build takes `cmd/ispx` and `pkg/ispx` from this checkout and uses the release's SPX and scratchcompat bindings for its renderer. The default `SPX_WEB_VERSION=dev` uses the whole checkout and requires the matching development engine. Copy `ispx.wasm`, `javascript.js` and `native.js` into the go2wasm player and load `native.js` after `game.js`. Keep the ixgo reference release unchanged.
+Use the matching Web release. The build takes `cmd/ispx` and `pkg/ispx` from this checkout and uses the release's SPX and scratchcompat bindings for its renderer. The default `SPX_WEB_VERSION=dev` uses the whole checkout and requires the matching development engine. Copy `ispx.wasm`, `javascript.js` and `native.js` into the go2wasm player and load `native.js` after `game.js`.
+
+Use `node cmd/ispx/tests/go2wasm.mjs "$SPX_ISPX_OUT" --ai` to test the AI profile built with `--ai` and development bindings.
 
 The Host accepts SPX sources, generated Go, or a precompiled `game.wasm` linked with the exact Host. Set `GO2WASM_RUNNER_BENCH=1` for the three timing callbacks. `GO2WASM_RUNNER_PRECOMPILED=1` omits the source compiler and requires precompiled games.
+
+## Running native tests
+
+The native shared library embeds its host when built by `cmd/ispxnative/build.sh`. The native test script prepares the host once. For a targeted test from the repository root, run
+
+```sh
+out="$(mktemp -d)"
+GO2WASM_RUNNER_PRECOMPILED=1 SPX_ISPX_OUT="$out" bash cmd/ispx/build.sh --base
+SPX_ISPX_HOST="$out/ispx.wasm" go test -tags go2wasm_wide ./pkg/ispx ./cmd/ispxnative
+```

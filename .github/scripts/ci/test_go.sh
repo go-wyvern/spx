@@ -32,6 +32,17 @@ test_module() {
     exit 1
   fi
 
+  # Native interpreter tests need the same package graph as the embedded
+  # host. Build it once for both the package tests and subprocess tests.
+  if grep -Fxq "$module_path/pkg/ispx" <<< "$packages"; then
+    if [[ -z "${SPX_ISPX_HOST:-}" ]]; then
+      host_dir="$(mktemp -d)"
+      trap 'rm -rf "$host_dir"' EXIT
+      GO2WASM_RUNNER_PRECOMPILED=1 SPX_ISPX_OUT="$host_dir" bash cmd/ispx/build.sh --base
+      export SPX_ISPX_HOST="$host_dir/ispx.wasm"
+    fi
+    set -- -tags go2wasm_wide "$@"
+  fi
   if [ "$cover_packages" = true ]; then
     # Reuse the test selection for instrumentation; dependencies still execute.
     coverpkg=$(IFS=,; printf '%s' "${test_packages[*]}")

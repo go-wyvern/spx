@@ -564,6 +564,9 @@ func main() { os.Exit(7) }
 					cmd.Env = append(cmd.Env, entry)
 				}
 			}
+			if host := os.Getenv("SPX_ISPX_HOST"); host != "" {
+				cmd.Env = append(cmd.Env, "SPX_ISPX_HOST="+host)
+			}
 			mode := tt.mode
 			if mode == "" {
 				mode = "main"

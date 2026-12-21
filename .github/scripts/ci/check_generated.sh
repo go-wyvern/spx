@@ -36,7 +36,7 @@ done
 )
 go generate ./cmd/spx/internal/command/...
 go generate ./pkg/ispx/...
-if [ "$check_export_types" = false ]; then
+if [ "$check_export_types" = false ] && git ls-files --error-unmatch -- "${type_snapshots[@]}" >/dev/null 2>&1; then
   git restore -- "${type_snapshots[@]}"
 fi
 
