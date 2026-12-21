@@ -1,6 +1,6 @@
 # Web interpreter development
 
-The Web interpreter has two Go modules:
+The Web interpreter has two Go modules. The [go2wasm Host](go2wasm/README.md) has a separate build for linked WebAssembly games.
 
 | Module | Purpose |
 | --- | --- |
