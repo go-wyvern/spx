@@ -2,7 +2,7 @@
 
 This fork supplies the Web host source. The go2wasm benchmark checks out a pinned SPX revision and passes its compiler checkout through `GO2WASM_COMPILER_DIR`. It builds `ispx.wasm` and the matching guests for each compiler revision. A change in go2wasm can change the host binary even when the SPX sources are unchanged.
 
-Build the Web host through the benchmark or locally with the matching compiler. Native launchers are outside the scope of this fork.
+The build script invokes the go2wasm CLI with `-buildmode=host`. Each `-share` exposes a package to games. The base host shares SPX, scratchcompat and go2wasm/exec. The AI host also shares Builder AI. Native launchers are outside the scope of this fork.
 
 ## Web profiles
 
@@ -13,7 +13,7 @@ Build the Web host through the benchmark or locally with the matching compiler. 
 
 The browser assets and JavaScript tests remain shared under `cmd/ispx/web` and `cmd/ispx/tests`.
 
-Run these commands from the repository root:
+Run these commands from the repository root. Each profile uses its pinned go2wasm version by default. Set `GO2WASM_COMPILER_DIR` to use a local compiler checkout.
 
 ```sh
 # Build the local host with AI (default).

@@ -21,6 +21,10 @@ class InterpreterBuildTest(unittest.TestCase):
         (self.module / "web").mkdir()
         (self.module / "web/go2wasm.js").touch()
         (self.module / "web/javascript.js").touch()
+        (self.root / "pkg/ispx").mkdir(parents=True)
+        (self.root / "gid").mkdir()
+        for filename in ["go.mod", "gid.go", "gid_slow.go"]:
+            (self.root / "gid" / filename).touch()
         for filename in ["go.mod", "go.sum", "ai/go.mod", "ai/go.sum"]:
             (self.module / filename).touch()
         self.output = self.module / "ispx.wasm"
@@ -46,6 +50,9 @@ with Path(os.environ["MOCK_GO_LOG"]).open("a", encoding="utf-8") as log:
 code = int(os.environ["MOCK_GO_EXIT"])
 if code:
     sys.exit(code)
+if args[0] == "list":
+    root = Path(os.environ["MOCK_GO_LOG"]).parent
+    print(root / {"github.com/visualfc/gid": "gid", "github.com/goplus/spx/v4/pkg/ispx": "pkg/ispx"}[args[-1]])
 if args[0] == "run":
     Path(args[args.index("-o") + 1]).write_text(Path.cwd().name, encoding="utf-8")
 ''', encoding="utf-8")
@@ -59,6 +66,7 @@ if args[0] == "run":
             "PATH": f"{self.bin}{os.pathsep}{environment['PATH']}",
             "MOCK_GO_LOG": str(self.log), "GO2WASM_COMPILER_DIR": str(self.module),
             "SPX_ISPX_OUT": str(self.module), "SPX_WEB_VERSION": "dev",
+            "SPX_ISPX_TAGS": "ispx_bench",
             "MOCK_GO_EXIT": str(go_exit),
             "GOOS": "linux", "GOARCH": "arm64",
             "GOWORK": "off", "GOTOOLCHAIN": "go1.26.2", "CGO_ENABLED": "0",
@@ -74,6 +82,7 @@ if args[0] == "run":
         for profile, arguments, module in (
             (None, (), "ai"), ("", (), "ai"),
             ("base", (), ""), ("ai", (), "ai"),
+            (None, ("--go2wasm",), ""),
             (None, ("--base",), ""), ("base", ("--ai",), "ai"),
             ("ai", ("--base",), ""), ("unknown", ("--base",), ""),
             ("unknown", ("--ai",), "ai"),
@@ -82,12 +91,25 @@ if args[0] == "run":
                 result = self.build(*arguments, profile=profile)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 calls = self.log.read_text(encoding="utf-8").splitlines()
-                self.assertEqual(len(calls), 2)
                 call = json.loads(calls[-1])
                 self.assertEqual(call["directory"], str(self.module / module))
                 args = call["arguments"]
                 self.assertEqual(args[0], "run")
-                self.assertIn(str(self.module / "build_go2wasm.go"), args)
+                self.assertEqual(args[args.index("build") - 1], "github.com/go-wyvern/go2wasm/cmd/go2wasm")
+                self.assertIn("-buildmode=host", args)
+                self.assertIn("-tags=go2wasm_wide", args)
+                self.assertIn("-tags=go2wasm_wide,ispx_bench", args)
+                self.assertIn("-intbits=64", args)
+                self.assertIn("-wallclock", args)
+                self.assertIn("-max-memory-pages=16384", args)
+                shared = ["github.com/goplus/spx/v4", "github.com/goplus/spx/v4/pkg/scratchcompat",
+                          "github.com/go-wyvern/go2wasm/exec"]
+                if module == "ai":
+                    shared.append("github.com/goplus/builder/tools/ai")
+                self.assertEqual([args[i+1] for i, arg in enumerate(args) if arg == "-share"], shared)
+                metadata = json.loads((self.module / "ispx.wasm.build.json").read_text())
+                self.assertEqual(metadata["hostPackages"], shared)
+                self.assertEqual(metadata["hostBuildTags"], ["go2wasm_wide", "ispx_bench"])
                 self.assertEqual(args[args.index("-o") + 1], str(self.output))
                 self.assertEqual(call["environment"], {
                     "GOOS": None, "GOARCH": None,
