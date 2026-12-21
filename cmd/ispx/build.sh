@@ -92,7 +92,7 @@ if [[ ! "$source_dir" -ef "$root/pkg/ispx" ]]; then
     exit 1
 fi
 
-shared=(-share "$module" -share "$module/pkg/scratchcompat" -share github.com/go-wyvern/go2wasm/exec)
+shared=(-share "$module" -share "$module/pkg/scratchcompat")
 if [[ "$profile" == ai ]]; then
     shared+=(-share github.com/goplus/builder/tools/ai)
 fi

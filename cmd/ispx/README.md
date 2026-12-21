@@ -2,7 +2,7 @@
 
 This fork supplies the Web host source. The go2wasm benchmark checks out a pinned SPX revision and passes its compiler checkout through `GO2WASM_COMPILER_DIR`. It builds `ispx.wasm` and the matching guests for each compiler revision. A change in go2wasm can change the host binary even when the SPX sources are unchanged.
 
-The build script invokes the go2wasm CLI with `-buildmode=host`. Each `-share` exposes a package to games. The base host shares SPX, scratchcompat and go2wasm/exec. The AI host also shares Builder AI. Native launchers are outside the scope of this fork.
+The build script invokes the go2wasm CLI with `-buildmode=host`. Each `-share` exposes a package to games. The base host shares SPX and scratchcompat. The AI host also shares Builder AI. Native launchers are outside the scope of this fork.
 
 ## Web profiles
 
@@ -85,7 +85,7 @@ After either switch, run the AI native and WASM tests above, `go test ./cmd/spx/
 
 The `--go2wasm` flag is an alias for `--base`. The original `pkg/ispx` lifecycle owns resources, input and shutdown. `exec.NewContext` binds to the current `ispx.wasm` instance.
 
-`BuildFS` first looks for a precompiled `game.wasm` linked against the running host. If the file is absent, XGo's `BuildFSDir` generates Go from the project's `.spx` or `.xgo` scripts using the host's declarations. `ctx.CompileFile` compiles that source to Wasm bytes. Both paths call `ctx.Instantiate(wasm)` to link the guest and register its main function through `exec.Register`.
+`BuildFS` first looks for a precompiled `game.wasm` linked against the running host. If the file is absent, XGo's `BuildFSDir` generates Go from the project's `.spx` or `.xgo` scripts using the host's declarations. `ctx.CompileFile` compiles that source to Wasm bytes. Both paths call `ctx.Instantiate(wasm)` to link the guest and read its Go `main` function from the shared table via `__go2wasm_main`. Rebuild older precompiled guests against the new host.
 
 `ispx.Run` calls `instance.Run()` on the startup goroutine. It releases the instance on return. `ispx.Shutdown` requests an engine exit and waits for the game to stop. A rebuild can discard an unused instance with `instance.Close()`.
 

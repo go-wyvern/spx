@@ -99,8 +99,7 @@ if args[0] == "run":
                 self.assertIn("-intbits=64", args)
                 self.assertIn("-wallclock", args)
                 self.assertIn("-max-memory-pages=16384", args)
-                shared = ["github.com/goplus/spx/v4", "github.com/goplus/spx/v4/pkg/scratchcompat",
-                          "github.com/go-wyvern/go2wasm/exec"]
+                shared = ["github.com/goplus/spx/v4", "github.com/goplus/spx/v4/pkg/scratchcompat"]
                 if module == "ai":
                     shared.append("github.com/goplus/builder/tools/ai")
                 self.assertEqual([args[i+1] for i, arg in enumerate(args) if arg == "-share"], shared)
