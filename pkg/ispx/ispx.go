@@ -21,6 +21,7 @@ import (
 	"flag"
 	"fmt"
 	"io/fs"
+	"path"
 	"sync"
 
 	"github.com/go-wyvern/go2wasm/exec"
@@ -91,10 +92,7 @@ func BuildFS(fsys fs.FS) error {
 		}
 	}
 
-	wasm, err := fs.ReadFile(fsys, "game.wasm")
-	if errors.Is(err, fs.ErrNotExist) {
-		wasm, err = compileSources(activeContext, fsys)
-	}
+	wasm, err := buildWasm(activeContext, fsys)
 	if err != nil {
 		return err
 	}
@@ -112,6 +110,43 @@ func BuildFS(fsys fs.FS) error {
 	})
 	builtProgram = next
 	return nil
+}
+
+// buildWasm accepts a precompiled guest, XGo scripts or a Go main package.
+func buildWasm(ctx *Context, fsys fs.FS) ([]byte, error) {
+	wasm, err := fs.ReadFile(fsys, "game.wasm")
+	if !errors.Is(err, fs.ErrNotExist) {
+		return wasm, err
+	}
+
+	entries, err := fs.ReadDir(fsys, ".")
+	if err != nil {
+		return nil, err
+	}
+	files := make(map[string][]byte)
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		switch path.Ext(name) {
+		case ".spx", ".xgo":
+			source, err := transpile(ctx, fsys)
+			if err != nil {
+				return nil, fmt.Errorf("failed to build XGo source: %w", err)
+			}
+			return ctx.CompileFile("xgo_autogen.go", source)
+		case ".go":
+			files[name], err = fs.ReadFile(fsys, name)
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+	if len(files) == 0 {
+		return nil, errors.New("expected .spx scripts, generated Go, or game.wasm")
+	}
+	return ctx.CompileFiles(files)
 }
 
 // Run blocks until the game exits. Rebuild before running again.
