@@ -26,7 +26,7 @@ bash cmd/ispx/build.sh --base
 SPX_ISPX_PROFILE=base make build-wasm
 ```
 
-`SPX_ISPX_PROFILE` accepts `base` or `ai` and defaults to `ai`, including local installation. An explicit `--base` or `--ai` argument overrides that environment setting. Both variants write `cmd/ispx/ispx.wasm`.
+`SPX_ISPX_PROFILE` accepts `base` or `ai` and defaults to `ai`, including local installation. An explicit `--base` or `--ai` argument overrides that environment setting. The only output is `cmd/ispx/ispx.wasm`. Set `SPX_ISPX_OUT` to choose a different output directory.
 
 Official GitHub release Web bundles (normal, worker, minigame, and miniprogram) and production and development npm packages use only the base host. Builder builds its own AI-enabled host.
 
@@ -81,7 +81,7 @@ make generate-runtime
 
 After either switch, run the AI native and WASM tests above, `go test ./cmd/spx/internal/command/builderai/...` from the repository root, and `bash cmd/ispx/build.sh --ai`. Commit the module files, generated CLI metadata, and AI registration changes together. Changes to the upstream API may also require adapting the bridge and its tests.
 
-## Running the base host with go2wasm
+## Building the base host with go2wasm
 
 The `--go2wasm` flag is an alias for `--base`. The original `pkg/ispx` lifecycle owns resources, input and shutdown. `exec.NewContext` binds to the current `ispx.wasm` instance.
 
@@ -95,9 +95,17 @@ From the SPX repository root, run
 export GO2WASM_COMPILER_DIR=/absolute/path/to/go2wasm
 export SPX_ISPX_OUT=/tmp/ispx-go2wasm
 SPX_WEB_VERSION=v4.0.4 bash cmd/ispx/build.sh --go2wasm
-node cmd/ispx/tests/go2wasm.mjs "$SPX_ISPX_OUT"
 ```
 
-Without `GO2WASM_COMPILER_DIR`, a standalone local build uses the compiler pinned by `cmd/ispx/go.mod`. Use the matching Web release. The build takes `cmd/ispx` and `pkg/ispx` from this checkout and uses the release's SPX and scratchcompat bindings for its renderer. The default `SPX_WEB_VERSION=dev` uses the whole checkout and requires the matching development engine. Copy `ispx.wasm`, `javascript.js` and `native.js` into the go2wasm player and load `native.js` after `game.js`.
+Without `GO2WASM_COMPILER_DIR`, a standalone local build uses the compiler pinned by `cmd/ispx/go.mod`. The build takes `cmd/ispx` and `pkg/ispx` from this checkout and uses the release's SPX and scratchcompat bindings for its renderer. The default `SPX_WEB_VERSION=dev` uses the whole checkout and requires the matching development engine.
 
-Use `node cmd/ispx/tests/go2wasm.mjs "$SPX_ISPX_OUT" --ai` to test the AI profile built with `--ai` and development bindings.
+The v4.0.4 Web release uses Go's `gojs` imports. This host still requires the go2wasm JavaScript runtime and the GameRunner integration. The benchmark stages both scripts alongside the Wasm and writes the build record. To exercise a local build separately, stage the browser files in a temporary directory.
+
+```sh
+web=$(mktemp -d)
+cp "$SPX_ISPX_OUT/ispx.wasm" "$GO2WASM_COMPILER_DIR/web/javascript.js" "$web/"
+cp cmd/ispx/web/go2wasm.js "$web/native.js"
+node cmd/ispx/tests/go2wasm.mjs "$web"
+```
+
+For an AI build with development bindings, add `--ai` to the Node command.

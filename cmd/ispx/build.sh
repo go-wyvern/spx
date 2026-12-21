@@ -91,27 +91,11 @@ if [[ ! "$source_dir" -ef "$root/pkg/ispx" ]]; then
     echo "Expected checkout pkg/ispx, got $source_dir" >&2
     exit 1
 fi
-shared=("$module" "$module/pkg/scratchcompat" github.com/go-wyvern/go2wasm/exec)
-if [[ "$profile" == ai ]]; then
-    shared+=(github.com/goplus/builder/tools/ai)
-fi
-int_bits=64
-max_pages=16384
-args=(-buildmode=host -mod=mod -tags="$tags" -intbits="$int_bits" -wallclock -max-memory-pages="$max_pages")
-for pkg in "${shared[@]}"; do
-    args+=(-share "$pkg")
-done
-go run -mod=mod -tags=go2wasm_wide github.com/go-wyvern/go2wasm/cmd/go2wasm build \
-    "${args[@]}" -o "$out/ispx.wasm" .
 
-# Keep the benchmark's build record in sync with the CLI arguments.
-IFS=, read -ra tag_list <<< "$tags"
-printf -v tags_json '"%s",' "${tag_list[@]}"
-printf -v packages_json '"%s",' "${shared[@]}"
-cat > "$out/ispx.wasm.build.json" <<EOF
-{"spxVersion":"$version","hostBuildTags":[${tags_json%,}],"hostPackages":[${packages_json%,}],
- "intBits":$int_bits,"wallClock":true,"maxMemoryPages":$max_pages}
-EOF
-cp -f "$compiler/web/javascript.js" "$out/javascript.js"
-chmod u+w "$out/javascript.js"
-cp "$script_dir/web/go2wasm.js" "$out/native.js"
+shared=(-share "$module" -share "$module/pkg/scratchcompat" -share github.com/go-wyvern/go2wasm/exec)
+if [[ "$profile" == ai ]]; then
+    shared+=(-share github.com/goplus/builder/tools/ai)
+fi
+go run -mod=mod -tags=go2wasm_wide github.com/go-wyvern/go2wasm/cmd/go2wasm build \
+    -buildmode=host -mod=mod -tags="$tags" -intbits=64 -wallclock -max-memory-pages=16384 \
+    "${shared[@]}" -o "$out/ispx.wasm" .

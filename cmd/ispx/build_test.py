@@ -18,16 +18,13 @@ class InterpreterBuildTest(unittest.TestCase):
         (self.module / "ai").mkdir(parents=True)
         self.script = self.module / "build.sh"
         self.script.write_text(Path(__file__).with_name("build.sh").read_text(encoding="utf-8"), encoding="utf-8")
-        (self.module / "web").mkdir()
-        (self.module / "web/go2wasm.js").touch()
-        (self.module / "web/javascript.js").touch()
         (self.root / "pkg/ispx").mkdir(parents=True)
         (self.root / "gid").mkdir()
         for filename in ["go.mod", "gid.go", "gid_slow.go"]:
             (self.root / "gid" / filename).touch()
         for filename in ["go.mod", "go.sum", "ai/go.mod", "ai/go.sum"]:
             (self.module / filename).touch()
-        self.output = self.module / "ispx.wasm"
+        self.output = self.root / "build output" / "ispx.wasm"
         self.log = self.root / "go-calls.jsonl"
         self.other_directory = self.root / "other working directory"
         self.other_directory.mkdir()
@@ -65,7 +62,7 @@ if args[0] == "run":
         environment.update({
             "PATH": f"{self.bin}{os.pathsep}{environment['PATH']}",
             "MOCK_GO_LOG": str(self.log), "GO2WASM_COMPILER_DIR": str(self.module),
-            "SPX_ISPX_OUT": str(self.module), "SPX_WEB_VERSION": "dev",
+            "SPX_ISPX_OUT": str(self.output.parent), "SPX_WEB_VERSION": "dev",
             "SPX_ISPX_TAGS": "ispx_bench",
             "MOCK_GO_EXIT": str(go_exit),
             "GOOS": "linux", "GOARCH": "arm64",
@@ -107,9 +104,6 @@ if args[0] == "run":
                 if module == "ai":
                     shared.append("github.com/goplus/builder/tools/ai")
                 self.assertEqual([args[i+1] for i, arg in enumerate(args) if arg == "-share"], shared)
-                metadata = json.loads((self.module / "ispx.wasm.build.json").read_text())
-                self.assertEqual(metadata["hostPackages"], shared)
-                self.assertEqual(metadata["hostBuildTags"], ["go2wasm_wide", "ispx_bench"])
                 self.assertEqual(args[args.index("-o") + 1], str(self.output))
                 self.assertEqual(call["environment"], {
                     "GOOS": None, "GOARCH": None,
@@ -117,6 +111,7 @@ if args[0] == "run":
                 })
                 self.assertEqual(self.output.read_text(encoding="utf-8"), module or "ispx")
                 self.assertEqual(list(self.root.rglob("*.wasm")), [self.output])
+                self.assertEqual(list(self.output.parent.iterdir()), [self.output])
 
     def test_invalid_profile_or_arguments_do_not_invoke_go(self):
         for profile, arguments in (
