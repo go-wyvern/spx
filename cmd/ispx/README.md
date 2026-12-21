@@ -99,12 +99,12 @@ SPX_WEB_VERSION=v4.0.4 bash cmd/ispx/build.sh --go2wasm
 
 Without `GO2WASM_COMPILER_DIR`, a standalone local build uses the compiler pinned by `cmd/ispx/go.mod`. The build takes `cmd/ispx` and `pkg/ispx` from this checkout and uses the release's SPX and scratchcompat bindings for its renderer. The default `SPX_WEB_VERSION=dev` uses the whole checkout and requires the matching development engine.
 
-The v4.0.4 Web release uses Go's `gojs` imports. This host still requires the go2wasm JavaScript runtime and the GameRunner integration. The benchmark stages both scripts alongside the Wasm and writes the build record. To exercise a local build separately, stage the browser files in a temporary directory.
+The v4.0.4 Web release uses Go's `gojs` imports. This host still requires the go2wasm JavaScript runtime. [go2wasm-bench](https://github.com/go-wyvern/go2wasm-bench) owns the Web loader and enables `game.wasm` in the release's `game.js`. To check a local build, stage the scripts from the matching compiler and bench checkouts.
 
 ```sh
 web=$(mktemp -d)
 cp "$SPX_ISPX_OUT/ispx.wasm" "$GO2WASM_COMPILER_DIR/web/javascript.js" "$web/"
-cp cmd/ispx/web/go2wasm.js "$web/native.js"
+cp /absolute/path/to/go2wasm-bench/games/player/native.js "$web/"
 node cmd/ispx/tests/go2wasm.mjs "$web"
 ```
 
