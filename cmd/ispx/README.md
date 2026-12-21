@@ -2,7 +2,7 @@
 
 This fork supplies the Web host source. The go2wasm benchmark checks out a pinned SPX revision and passes its compiler checkout through `GO2WASM_COMPILER_DIR`. It builds `ispx.wasm` and the matching guests for each compiler revision. A change in go2wasm can change the host binary even when the SPX sources are unchanged.
 
-The upstream CI suite is manual in this fork. There is no standalone SPX build on push or pull request. Native launchers are outside the scope of this fork.
+Build the Web host through the benchmark or locally with the matching compiler. Native launchers are outside the scope of this fork.
 
 ## Web profiles
 
