@@ -18,7 +18,6 @@ package ispx
 
 import (
 	"errors"
-	"flag"
 	"fmt"
 	"io/fs"
 	"sync"
@@ -147,10 +146,6 @@ func Run() (exitCode int, err error) {
 		mu.Unlock()
 	}()
 
-	// Each game may define its own flags.
-	previous := flag.CommandLine
-	flag.CommandLine = flag.NewFlagSet(previous.Name(), previous.ErrorHandling())
-	defer func() { flag.CommandLine = previous }()
 	return current.Run()
 }
 
