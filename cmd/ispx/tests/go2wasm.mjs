@@ -30,7 +30,10 @@ if (ai) assert.ifError(optional)
 else assert.match(optional.message, /undefined.*ai/)
 assert.ifError(script('onStart => { println("hello") }\n'))
 assert.ifError(script('onStart => { println("rebuilt") }\n'))
-assert.ifError(ispx_build({'main.xgo': new TextEncoder().encode('func main() {}\n')}))
+const project = { 'main.xgo': new TextEncoder().encode('func main() {}\n') }
+// A present, invalid guest must fail even when the source would build.
+assert(ispx_build({ ...project, 'game.wasm': new Uint8Array() }) instanceof Error)
+assert.ifError(ispx_build(project))
 assert.ifError(ispx_start())
 await Promise.resolve()
 assert.ifError(ispx_stop())
@@ -40,7 +43,7 @@ for (let i = 1; i <= 2; i++) {
 import "syscall/js"
 func main(){js.Global().Set("testRun", ${i})}
 `
-  assert.ifError(ispx_build({ 'main.go': new TextEncoder().encode(source) }))
+  assert.ifError(ispx_build({ 'main.xgo': new TextEncoder().encode(source) }))
   assert.equal(globalThis.testRun, i === 1 ? undefined : i - 1)
   assert.ifError(ispx_start())
   await Promise.resolve()

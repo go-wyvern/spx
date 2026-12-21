@@ -47,7 +47,7 @@ func initTestInterpreter(t *testing.T) {
 func TestInterpreterBuildLoadError(t *testing.T) {
 	initTestInterpreter(t)
 	for _, src := range []string{"package main; func main(){unknown()}", "package main; import _ \"example.invalid/unavailable\"; func main(){}"} {
-		if err := Build(map[string][]byte{"main.go": []byte(src)}); err == nil || builtProgram != nil {
+		if err := Build(map[string][]byte{"main.xgo": []byte(src)}); err == nil || builtProgram != nil {
 			t.Fatalf("invalid source built: %v", err)
 		}
 	}

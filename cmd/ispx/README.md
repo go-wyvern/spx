@@ -85,7 +85,7 @@ After either switch, run the AI native and WASM tests above, `go test ./cmd/spx/
 
 The `--go2wasm` flag is an alias for `--base`. The original `pkg/ispx` lifecycle owns resources, input and shutdown. `exec.NewContext` binds to the current `ispx.wasm` instance.
 
-During `BuildFS`, XGo's `x/build` generates Go using declarations from the running host. `ctx.CompileFile` or `ctx.CompileFiles` returns Wasm as `[]byte`. A project with a precompiled `game.wasm` supplies those bytes directly. Both paths call `ctx.Instantiate(wasm)` to link the guest and register its main function through `exec.Register`.
+`BuildFS` first looks for a precompiled `game.wasm` linked against the running host. If the file is absent, XGo's `BuildFSDir` generates Go from the project's `.spx` or `.xgo` scripts using the host's declarations. `ctx.CompileFile` compiles that source to Wasm bytes. Both paths call `ctx.Instantiate(wasm)` to link the guest and register its main function through `exec.Register`.
 
 `ispx.Run` calls `instance.Run()` on the startup goroutine. It releases the instance on return. `ispx.Shutdown` requests an engine exit and waits for the game to stop. A rebuild can discard an unused instance with `instance.Close()`.
 
@@ -101,5 +101,3 @@ node cmd/ispx/tests/go2wasm.mjs "$SPX_ISPX_OUT"
 Without `GO2WASM_COMPILER_DIR`, a standalone local build uses the compiler pinned by `cmd/ispx/go.mod`. Use the matching Web release. The build takes `cmd/ispx` and `pkg/ispx` from this checkout and uses the release's SPX and scratchcompat bindings for its renderer. The default `SPX_WEB_VERSION=dev` uses the whole checkout and requires the matching development engine. Copy `ispx.wasm`, `javascript.js` and `native.js` into the go2wasm player and load `native.js` after `game.js`.
 
 Use `node cmd/ispx/tests/go2wasm.mjs "$SPX_ISPX_OUT" --ai` to test the AI profile built with `--ai` and development bindings.
-
-The Host accepts SPX sources, generated Go, or a precompiled `game.wasm` linked with the exact Host.

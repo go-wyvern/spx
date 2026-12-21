@@ -193,7 +193,7 @@ setBackdrop scratchcompat.ResolveBackdropIndex(this.Game, selector)
 
 func TestInterpreterScratchCompat(t *testing.T) {
 	initTestInterpreter(t)
-	if err := Build(map[string][]byte{"main.go": []byte("package main\n" + scratchCompatSource)}); err != nil {
+	if err := Build(map[string][]byte{"main.xgo": []byte(scratchCompatSource)}); err != nil {
 		t.Fatal(err)
 	}
 	if code, err := Run(); code != 0 || err != nil {
@@ -217,7 +217,7 @@ func Run() string {
  return list.String()
 }`
 	initTestInterpreter(t)
-	if err := Build(map[string][]byte{"main.go": []byte(source + `
+	if err := Build(map[string][]byte{"main.xgo": []byte(source + `
 func main(){ if Run()!="ac" {panic("list indices")} }`)}); err != nil {
 		t.Fatal(err)
 	}
