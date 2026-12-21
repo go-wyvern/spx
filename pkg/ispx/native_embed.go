@@ -4,7 +4,7 @@ package ispx
 
 import _ "embed"
 
-//go:embed native_host.wasm
+//go:embed ispx.wasm
 var embeddedHost []byte
 
 func nativeHost() ([]byte, error) { return embeddedHost, nil }

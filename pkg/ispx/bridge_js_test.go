@@ -203,7 +203,7 @@ func TestStartFailureCancelsPreparedInputSession(t *testing.T) {
 			var firstRun <-chan struct{}
 			if state == "already running" {
 				mu.Lock()
-				activeContext, builtProgram = &Context{}, &exec.Interp{}
+				activeContext, builtProgram = &Context{}, &exec.Instance{}
 				runDone = make(chan struct{})
 				firstRun = runDone
 				mu.Unlock()
@@ -379,7 +379,7 @@ func TestJSInputSessionDefaults(t *testing.T) {
 func TestExportedStartReportsInterpreterFailure(t *testing.T) {
 	isolateInterpreter(t)
 	mu.Lock()
-	activeContext, builtProgram = &Context{}, &exec.Interp{}
+	activeContext, builtProgram = &Context{}, &exec.Instance{}
 	mu.Unlock()
 	messages := make(chan string, 1)
 	reset := make(chan struct{}, 1)

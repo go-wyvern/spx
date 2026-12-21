@@ -10,6 +10,6 @@ import (
 )
 
 func guestCompiler() exec.Compiler { return nil }
-func compileSources(*Context, fs.FS) (*exec.Package, error) {
+func compileSources(*Context, fs.FS) ([]byte, error) {
 	return nil, errors.New("this player requires a precompiled game.wasm")
 }

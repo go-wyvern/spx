@@ -1,21 +1,21 @@
-# Web interpreter development
+# Web host development
 
 Both Web profiles compile the host and guest with go2wasm.
 
 | Module | Purpose |
 | --- | --- |
-| `cmd/ispx` | Base SPX interpreter, with no Builder AI dependency |
-| `cmd/ispx/ai` | Interpreter with Builder AI auto-import and JavaScript transport |
+| `cmd/ispx` | Base SPX host, with no Builder AI dependency |
+| `cmd/ispx/ai` | Host with Builder AI auto-import and JavaScript transport |
 
 The browser assets and JavaScript tests remain shared under `cmd/ispx/web` and `cmd/ispx/tests`.
 
 Run these commands from the repository root:
 
 ```sh
-# Build the local interpreter with AI (default).
+# Build the local host with AI (default).
 bash cmd/ispx/build.sh
 
-# Build the base interpreter.
+# Build the base host.
 bash cmd/ispx/build.sh --base
 
 # Select the base profile through buildctl and installation.
@@ -24,7 +24,7 @@ SPX_ISPX_PROFILE=base make build-wasm
 
 `SPX_ISPX_PROFILE` accepts `base` or `ai` and defaults to `ai`, including local installation. An explicit `--base` or `--ai` argument overrides that environment setting. Both variants write `cmd/ispx/ispx.wasm`.
 
-Official GitHub release Web bundles (normal, worker, minigame, and miniprogram) and production and development npm packages use only the base interpreter. Builder builds its own AI-enabled interpreter.
+Official GitHub release Web bundles (normal, worker, minigame, and miniprogram) and production and development npm packages use only the base host. Builder builds its own AI-enabled host.
 
 Only load trusted source projects and guest modules. Guests share the host's memory, function table and browser capabilities. Isolate the player from pages containing sensitive data.
 
@@ -34,7 +34,7 @@ Build selection and failure handling can be tested without downloading Go depend
 python3 cmd/ispx/build_test.py
 ```
 
-CI generates and validates the base interpreter, including the Web smoke. To test AI locally, select the Go version from `internal/release/runtime.lock.json` using `GOTOOLCHAIN`, put Node on `PATH`, and run:
+CI generates and validates the base host, including the Web smoke test. To test AI locally, select the Go version from `internal/release/runtime.lock.json` using `GOTOOLCHAIN`, put Node on `PATH`, and run the following commands.
 
 ```sh
 cd cmd/ispx/ai
@@ -77,9 +77,13 @@ make generate-runtime
 
 After either switch, run the AI native and WASM tests above, `go test ./cmd/spx/internal/command/builderai/...` from the repository root, and `bash cmd/ispx/build.sh --ai`. Commit the module files, generated CLI metadata, and AI registration changes together. Changes to the upstream API may also require adapting the bridge and its tests.
 
-## Running the base interpreter with go2wasm
+## Running the base host with go2wasm
 
-The `--go2wasm` flag is an alias for `--base`. The original `pkg/ispx` lifecycle owns resources, input and shutdown. XGo's `x/build` generates Go using declarations from the running host. `exec.Context` compiles and links the guest. During `BuildFS`, the guest registers its main function with `exec.Register`. The original `Run` goroutine calls it and releases the module at exit.
+The `--go2wasm` flag is an alias for `--base`. The original `pkg/ispx` lifecycle owns resources, input and shutdown. `exec.NewContext` binds to the current `ispx.wasm` instance.
+
+During `BuildFS`, XGo's `x/build` generates Go using declarations from the running host. `ctx.CompileFile` or `ctx.CompileFiles` returns Wasm as `[]byte`. A project with a precompiled `game.wasm` supplies those bytes directly. Both paths call `ctx.Instantiate(wasm)` to link the guest and register its main function through `exec.Register`.
+
+`ispx.Run` calls `instance.Run()` on the startup goroutine. It releases the instance on return. `ispx.Shutdown` requests an engine exit and waits for the game to stop. A rebuild can discard an unused instance with `instance.Close()`.
 
 From the SPX repository root, run
 
@@ -94,7 +98,7 @@ Use the matching Web release. The build takes `cmd/ispx` and `pkg/ispx` from thi
 
 Use `node cmd/ispx/tests/go2wasm.mjs "$SPX_ISPX_OUT" --ai` to test the AI profile built with `--ai` and development bindings.
 
-The Host accepts SPX sources, generated Go, or a precompiled `game.wasm` linked with the exact Host. Set `GO2WASM_RUNNER_BENCH=1` for the three timing callbacks. `GO2WASM_RUNNER_PRECOMPILED=1` omits the source compiler and requires precompiled games.
+The Host accepts SPX sources, generated Go, or a precompiled `game.wasm` linked with the exact Host. `GO2WASM_RUNNER_PRECOMPILED=1` omits the source compiler and requires precompiled games.
 
 ## Running native tests
 

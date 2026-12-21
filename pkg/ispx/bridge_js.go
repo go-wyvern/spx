@@ -62,8 +62,6 @@ func ispxBuild(args []js.Value) any {
 	if err := Build(files); err != nil {
 		return fmt.Errorf("failed to build: %w", err)
 	}
-	js.Global().Set("ispx_guest_updates", 0)
-	js.Global().Set("ispx_guest_error", false)
 	return nil
 }
 
@@ -263,7 +261,6 @@ func reportRuntimePanic(operation string) {
 
 // reportRuntimeError reports a runtime error to JavaScript and requests a reset.
 func reportRuntimeError(err error) {
-	js.Global().Set("ispx_guest_error", true)
 	spxlog.Error("%v", err)
 	js.Global().Call("gdspx_ext_on_runtime_panic", err.Error())
 	js.Global().Call("gdspx_ext_request_reset", 1)

@@ -52,6 +52,20 @@ func TestInterpreterBuildLoadError(t *testing.T) {
 		}
 	}
 }
+func TestPrecompiledGuestTakesPriority(t *testing.T) {
+	initTestInterpreter(t)
+	wasm, err := activeContext.CompileFile("main.go", []byte("package main; func main() {}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Build(map[string][]byte{"game.wasm": wasm, "main.spx": []byte("?")}); err != nil {
+		t.Fatal(err)
+	}
+	if code, err := Run(); code != 0 || err != nil {
+		t.Fatalf("Run() = %d, %v", code, err)
+	}
+}
+
 func TestInterpreterBuildRunAndRebuild(t *testing.T) {
 	initTestInterpreter(t)
 	files := fstest.MapFS{

@@ -17,6 +17,7 @@
 package ispx
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"io/fs"
@@ -26,12 +27,13 @@ import (
 	spxfs "github.com/goplus/spx/v4/fs"
 	"github.com/goplus/spx/v4/internal/engine"
 	"github.com/goplus/spx/v4/pkg/ispx/internal/memfs"
+	_ "github.com/goplus/spx/v4/pkg/scratchcompat"
 )
 
 var (
 	mu            sync.Mutex
 	activeContext *Context
-	builtProgram  *exec.Interp
+	builtProgram  *exec.Instance
 	runDone       chan struct{}
 )
 
@@ -48,7 +50,7 @@ func ConfigureFilesystemRoots(projectDir, assetDir string) error {
 	return engine.SetFilesystemRoots(projectDir, assetDir)
 }
 
-// Init binds the interpreter to the running host. A nil context selects the platform default.
+// Init binds ispx to the running host. A nil context selects the platform default.
 func Init(ctx *Context) error {
 	mu.Lock()
 	defer mu.Unlock()
@@ -88,11 +90,16 @@ func BuildFS(fsys fs.FS) error {
 			return err
 		}
 	}
-	pkg, err := loadProject(activeContext, fsys)
+
+	wasm, err := fs.ReadFile(fsys, "game.wasm")
+	if errors.Is(err, fs.ErrNotExist) {
+		wasm, err = compileSources(activeContext, fsys)
+	}
 	if err != nil {
 		return err
 	}
-	next, err := activeContext.NewInterp(pkg)
+
+	next, err := activeContext.Instantiate(wasm)
 	if err != nil {
 		return err
 	}
@@ -118,7 +125,7 @@ func Run() (exitCode int, err error) {
 		mu.Unlock()
 		panic("ispx: already running")
 	}
-	ctx, current := activeContext, builtProgram
+	current := builtProgram
 	runDone = make(chan struct{})
 	mu.Unlock()
 
@@ -133,7 +140,7 @@ func Run() (exitCode int, err error) {
 	previous := flag.CommandLine
 	flag.CommandLine = flag.NewFlagSet(previous.Name(), previous.ErrorHandling())
 	defer func() { flag.CommandLine = previous }()
-	return ctx.RunInterp(current)
+	return current.Run()
 }
 
 // Shutdown requests the game to stop and waits for it to exit.

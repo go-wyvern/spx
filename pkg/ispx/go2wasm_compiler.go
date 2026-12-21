@@ -47,7 +47,7 @@ func transpile(ctx *Context, fsys fs.FS) ([]byte, error) {
 	return xgoCompiler.BuildFSDir(parserFS{fsys}, ".")
 }
 
-func compileSources(ctx *Context, fsys fs.FS) (*exec.Package, error) {
+func compileSources(ctx *Context, fsys fs.FS) ([]byte, error) {
 	files, err := fs.ReadDir(fsys, ".")
 	if err != nil {
 		return nil, err
@@ -63,7 +63,7 @@ func compileSources(ctx *Context, fsys fs.FS) (*exec.Package, error) {
 			if err != nil {
 				return nil, fmt.Errorf("failed to build XGo source: %w", err)
 			}
-			return ctx.LoadFile("xgo_autogen.go", source)
+			return ctx.CompileFile("xgo_autogen.go", source)
 		}
 		if strings.HasSuffix(name, ".go") {
 			data, err := fs.ReadFile(fsys, name)
@@ -76,7 +76,7 @@ func compileSources(ctx *Context, fsys fs.FS) (*exec.Package, error) {
 	if len(generated) == 0 {
 		return nil, errors.New("expected .spx scripts, generated Go, or game.wasm")
 	}
-	return ctx.LoadFiles(generated)
+	return ctx.CompileFiles(generated)
 }
 
 func guestCompiler() exec.Compiler { return compiler.New() }

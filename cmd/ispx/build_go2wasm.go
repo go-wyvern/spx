@@ -13,7 +13,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/go-wyvern/go2wasm/compiler"
 )
@@ -41,8 +40,8 @@ func build(output string) error {
 	if os.Getenv("GO2WASM_RUNNER_PRECOMPILED") == "1" {
 		tags += ",ispx_precompiled"
 	}
-	if os.Getenv("GO2WASM_RUNNER_BENCH") == "1" {
-		tags += ",ispx_bench"
+	if extra := os.Getenv("SPX_ISPX_TAGS"); extra != "" {
+		tags += "," + extra
 	}
 	args = append(args, "-tags="+tags)
 	args = append(args, ".")
@@ -112,7 +111,6 @@ func build(output string) error {
 	builder.WallClock = true
 	builder.MaxMemoryPages = 16384
 	builder.Packages = deps
-	started := time.Now()
 	shared := []string{"github.com/goplus/spx/v4", "github.com/goplus/spx/v4/pkg/scratchcompat", "github.com/go-wyvern/go2wasm/exec"}
 	const ai = "github.com/goplus/builder/tools/ai"
 	if deps[ai] != nil {
@@ -122,13 +120,11 @@ func build(output string) error {
 	if err != nil {
 		return fmt.Errorf("compile original host: %w", err)
 	}
-	fmt.Fprintf(os.Stderr, "original host bytes=%d elapsed=%s\n", len(host), time.Since(started))
 	if err := os.WriteFile(output, host, 0644); err != nil {
 		return err
 	}
 	metadata, err := json.Marshal(map[string]any{
 		"spxVersion":    spxVersion,
-		"hostCompileMS": float64(time.Since(started)) / float64(time.Millisecond),
 		"hostBuildTags": strings.Split(tags, ","),
 		"hostPackages":  shared,
 		"intBits":       64, "wallClock": true, "maxMemoryPages": 16384,

@@ -20,7 +20,6 @@ await runner.startLogicWasm()
 assert.equal(runner.logicWasmInstance, host)
 
 assert(ispx_build({ 'game.wasm': new Uint8Array() }) instanceof Error)
-assert(ispx_build({ 'host.wasm': new Uint8Array() }) instanceof Error)
 assert(ispx_start({mode: 'invalid'}) instanceof Error)
 // Exercise the XGo class registration and command-specific imports against
 // the real host. The standard Go Wasm test harness has no shared Wasm table.

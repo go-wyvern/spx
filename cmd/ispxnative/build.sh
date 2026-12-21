@@ -30,7 +30,7 @@ GO2WASM_RUNNER_PRECOMPILED=1 SPX_ISPX_OUT="$work" bash "$SCRIPT_DIR/../ispx/buil
 python3 - "$SCRIPT_DIR" "$work" <<'PYHOST'
 import json, pathlib, sys
 root, work = map(pathlib.Path, sys.argv[1:])
-host = root.parent.parent / "pkg/ispx/native_host.wasm"
+host = root.parent.parent / "pkg/ispx/ispx.wasm"
 (work / "overlay.json").write_text(json.dumps({"Replace": {str(host): str(work / "ispx.wasm")}}))
 PYHOST
 go build -overlay "$work/overlay.json" -tags go2wasm_wide,ispx_embed -buildmode c-shared -ldflags "${LDFLAGS}" -o "gdspx-${GOOS}-${GOARCH}.${EXT}"
