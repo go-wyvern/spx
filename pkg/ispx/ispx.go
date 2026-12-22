@@ -49,7 +49,9 @@ func ConfigureFilesystemRoots(projectDir, assetDir string) error {
 	return engine.SetFilesystemRoots(projectDir, assetDir)
 }
 
-// Init binds ispx to the running host. A nil context selects the current Web host.
+// Init binds ispx to the running host. A nil context prepares the Web
+// compiler once, before the first project is opened. Caller-supplied
+// contexts may only support loading precompiled guests.
 func Init(ctx *Context) error {
 	mu.Lock()
 	defer mu.Unlock()
@@ -61,6 +63,9 @@ func Init(ctx *Context) error {
 		ctx, err = defaultContext()
 		if err != nil {
 			return err
+		}
+		if err := ctx.Prepare(); err != nil {
+			return fmt.Errorf("prepare compiler: %w", err)
 		}
 	}
 	activeContext = ctx
