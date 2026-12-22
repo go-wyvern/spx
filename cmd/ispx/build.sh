@@ -78,12 +78,22 @@ fi
 export GOFLAGS="\"-modfile=$work/host.mod\""
 go mod edit -replace="$module=$bindings" -replace="github.com/go-wyvern/go2wasm=$compiler"
 
-# gid's wasm fast path uses Go assembly. Select its portable implementation
-# in the temporary module without touching the source checkout or module cache.
+# Supply the runtime-specific equivalent of gid's Go assembly fast path.
+# Older toolchains use gid's portable Stack-based implementation.
 gid=$(go list -mod=mod -f '{{.Dir}}' github.com/visualfc/gid)
 mkdir "$work/gid"
 cp "$gid/go.mod" "$gid/gid_slow.go" "$work/gid/"
-sed '/^\/\/go:build /d' "$gid/gid.go" > "$work/gid/gid.go"
+if grep -q '^func GoroutineID() uint64' "$compiler/internal/runtime/api.go" 2>/dev/null; then
+    cat > "$work/gid/gid.go" <<'GO'
+package gid
+
+import "runtime"
+
+func Get() uint64 { return runtime.GoroutineID() }
+GO
+else
+    sed '/^\/\/go:build /d' "$gid/gid.go" > "$work/gid/gid.go"
+fi
 go mod edit -replace="github.com/visualfc/gid=$work/gid"
 
 source_dir=$(GOOS=js GOARCH=wasm CGO_ENABLED=0 go list -mod=mod -tags="$tags" -f '{{.Dir}}' "$module/pkg/ispx")
