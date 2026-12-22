@@ -2,21 +2,21 @@ module github.com/goplus/spx/v4/cmd/ispx
 
 go 1.26.0
 
-require (
-	github.com/goplus/ixgo v1.2.12
-	github.com/goplus/spx/v4 v4.0.0
-)
+require github.com/goplus/spx/v4 v4.0.0
 
 require (
+	github.com/dlclark/regexp2/v2 v2.8.1 // indirect
+	github.com/dop251/goja v0.0.0-20261001165353-dc0ad5d0dc92 // indirect
+	github.com/go-sourcemap/sourcemap v2.1.3+incompatible // indirect
+	github.com/go-wyvern/go2wasm v0.0.0-20261221171836-1091e0153034 // indirect
+	github.com/google/pprof v0.0.0-20230207041349-798e818bf904 // indirect
 	github.com/goplus/gogen v1.26.6 // indirect
 	github.com/goplus/mod v0.22.1 // indirect
-	github.com/goplus/reflectx v1.8.6 // indirect
 	github.com/goplus/spbase v0.1.1 // indirect
 	github.com/goplus/xgo v1.8.0 // indirect
 	github.com/qiniu/x v1.19.3 // indirect
-	github.com/visualfc/funcval v0.1.5 // indirect
+	github.com/tetratelabs/wazero v1.10.1 // indirect
 	github.com/visualfc/gid v0.3.6 // indirect
-	github.com/visualfc/xtype v0.3.3 // indirect
 	golang.org/x/image v0.23.0 // indirect
 	golang.org/x/mobile v0.0.0-20220518205345-8578da9835fd // indirect
 	golang.org/x/mod v0.43.0 // indirect

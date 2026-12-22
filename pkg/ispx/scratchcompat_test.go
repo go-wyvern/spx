@@ -1,5 +1,7 @@
+//go:build !js
+
 /*
- * Copyright (c) 2021-2026 The XGo Authors (xgo.dev). All rights reserved.
+ * Copyright (c) 2021 The XGo Authors (xgo.dev). All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -16,21 +18,7 @@
 
 package ispx
 
-import (
-	"reflect"
-	"runtime"
-	"strings"
-	"testing"
-
-	"github.com/goplus/ixgo"
-	"github.com/goplus/ixgo/xgobuild"
-	"github.com/goplus/spx/v4"
-	"github.com/goplus/spx/v4/pkg/scratchcompat"
-)
-
-// A native Stringer lets the test observe the real generated adapter without
-// replacing global registrations or adding production instrumentation.
-type scratchDispatchProbe func() string
+import "testing"
 
 // Exercise bindings and type identity here; semantic matrices live in internal/core/scratch.
 const scratchCompatSource = `import (
@@ -160,7 +148,7 @@ func main() {
 	if target.kind != spx.SoundPitchEffect || target.delta != 5 {
 		panic("change sound effect binding")
 	}
-	probe := spx.NewValue("dispatch probe")
+	probe := spx.NewValue("probe")
 	list := compat.NewList(probe)
 	if list.String() != "probe" || stringify(&list) != "probe" || probe.String() != "probe" || stringify(probe) != "probe" {
 		panic("static and interface method dispatch")
@@ -184,8 +172,6 @@ func (t *volumeTarget) ChangeSoundEffect(kind spx.SoundEffectKind, delta float64
 }
 `
 
-func (p scratchDispatchProbe) String() string { return p() }
-
 func TestBuildScratchCompatSelectors(t *testing.T) {
 	initTestInterpreter(t)
 	if err := Build(map[string][]byte{
@@ -206,94 +192,12 @@ setBackdrop scratchcompat.ResolveBackdropIndex(this.Game, selector)
 }
 
 func TestInterpreterScratchCompat(t *testing.T) {
-	for _, execution := range []string{"direct", "fallback"} {
-		for _, optimization := range []string{"default", "optimized"} {
-			t.Run(execution+"/"+optimization, func(t *testing.T) {
-				isolateInterpreter(t)
-				ctx := ixgo.NewContext(ixgo.SupportMultipleInterp | ixgo.EnableCachedReg | xgobuild.StaticLoad)
-				uncalled := make(map[string]struct{})
-				probeCalls := 0
-				ctx.RegisterExternal("github.com/goplus/spx/v4.NewValue", func(v any) spx.Value {
-					if value, ok := v.(string); ok && value == "dispatch probe" {
-						v = scratchDispatchProbe(func() string {
-							adapters := []string{"method_ptr_List_String", "method_ptr_List_String", "method_Value_String", "method_Value_String"}
-							if probeCalls >= len(adapters) {
-								t.Error("unexpected method probe call")
-								return "probe"
-							}
-							seen := scratchAdapterOnStack(adapters[probeCalls])
-							// Context overrides bypass direct adapters for both static and interface calls.
-							wantDirect := execution == "direct"
-							if seen != wantDirect {
-								t.Errorf("method probe %d: direct adapter = %v, want %v", probeCalls, seen, wantDirect)
-							}
-							probeCalls++
-							return "probe"
-						})
-					}
-					return spx.NewValue(v)
-				})
-				if execution == "fallback" {
-					// Context overrides bypass generated direct-call adapters.
-					for name, fn := range map[string]any{
-						"github.com/goplus/spx/v4/pkg/scratchcompat.ChangeSoundEffect":       scratchcompat.ChangeSoundEffect,
-						"github.com/goplus/spx/v4/pkg/scratchcompat.ChangeVolume":            scratchcompat.ChangeVolume,
-						"github.com/goplus/spx/v4/pkg/scratchcompat.CharAt":                  scratchcompat.CharAt,
-						"github.com/goplus/spx/v4/pkg/scratchcompat.Compare":                 scratchcompat.Compare,
-						"github.com/goplus/spx/v4/pkg/scratchcompat.Contains":                scratchcompat.Contains,
-						"github.com/goplus/spx/v4/pkg/scratchcompat.Div":                     scratchcompat.Div,
-						"github.com/goplus/spx/v4/pkg/scratchcompat.Equal":                   scratchcompat.Equal,
-						"github.com/goplus/spx/v4/pkg/scratchcompat.FloorMod":                scratchcompat.FloorMod,
-						"github.com/goplus/spx/v4/pkg/scratchcompat.Iround":                  scratchcompat.Iround,
-						"github.com/goplus/spx/v4/pkg/scratchcompat.KeyFromString":           scratchcompat.KeyFromString,
-						"github.com/goplus/spx/v4/pkg/scratchcompat.LimitPrecision":          scratchcompat.LimitPrecision,
-						"github.com/goplus/spx/v4/pkg/scratchcompat.NewList":                 scratchcompat.NewList,
-						"github.com/goplus/spx/v4/pkg/scratchcompat.PenColorParamFromString": scratchcompat.PenColorParamFromString,
-						"github.com/goplus/spx/v4/pkg/scratchcompat.Rand":                    scratchcompat.Rand,
-						"github.com/goplus/spx/v4/pkg/scratchcompat.ResolveBackdropIndex":    scratchcompat.ResolveBackdropIndex,
-						"github.com/goplus/spx/v4/pkg/scratchcompat.ResolveCostumeIndex":     scratchcompat.ResolveCostumeIndex,
-						"github.com/goplus/spx/v4/pkg/scratchcompat.SetSoundEffect":          scratchcompat.SetSoundEffect,
-						"github.com/goplus/spx/v4/pkg/scratchcompat.SetVolume":               scratchcompat.SetVolume,
-						"(*github.com/goplus/spx/v4/internal/core/scratch.List).Contains":    (*scratchcompat.List).Contains,
-						"(*github.com/goplus/spx/v4/internal/core/scratch.List).IndexOf":     (*scratchcompat.List).IndexOf,
-						"(*github.com/goplus/spx/v4/internal/core/scratch.List).Init":        (*scratchcompat.List).Init,
-						"(*github.com/goplus/spx/v4/internal/core/scratch.List).InitFrom":    (*scratchcompat.List).InitFrom,
-						"(*github.com/goplus/spx/v4/internal/core/scratch.List).String":      (*scratchcompat.List).String,
-						"(github.com/goplus/spx/v4/internal/core/scratch.Value).String":      spx.Value.String,
-					} {
-						uncalled[name] = struct{}{}
-						native := reflect.ValueOf(fn)
-						wrapped := reflect.MakeFunc(native.Type(), func(args []reflect.Value) []reflect.Value {
-							delete(uncalled, name)
-							if native.Type().IsVariadic() {
-								return native.CallSlice(args)
-							}
-							return native.Call(args)
-						})
-						ctx.RegisterExternal(name, wrapped.Interface())
-					}
-				}
-				var options []InitOption
-				if optimization == "optimized" {
-					options = append(options, WithSSAOptimization())
-				}
-				if err := Init(ctx, options...); err != nil {
-					t.Fatal(err)
-				}
-				if err := Build(map[string][]byte{"main.xgo": []byte(scratchCompatSource)}); err != nil {
-					t.Fatal(err)
-				}
-				if code, err := Run(); code != 0 || err != nil {
-					t.Fatalf("Run() = %d, %v", code, err)
-				}
-				if probeCalls != 4 {
-					t.Errorf("method probe calls = %d, want 4", probeCalls)
-				}
-				for name := range uncalled {
-					t.Errorf("%s fallback was not called", name)
-				}
-			})
-		}
+	initTestInterpreter(t)
+	if err := Build(map[string][]byte{"main.xgo": []byte(scratchCompatSource)}); err != nil {
+		t.Fatal(err)
+	}
+	if code, err := Run(); code != 0 || err != nil {
+		t.Fatalf("scratchcompat: %d %v", code, err)
 	}
 }
 
@@ -312,28 +216,12 @@ func Run() string {
  list.Set(scratchcompat.ListIndex("last"), "c")
  return list.String()
 }`
-	ctx := ixgo.NewContext(ixgo.EnableCachedReg | ixgo.SupportMultipleInterp)
-	interp, err := ctx.LoadInterp("main.go", source)
-	if err != nil {
+	initTestInterpreter(t)
+	if err := Build(map[string][]byte{"main.xgo": []byte(source + `
+func main(){ if Run()!="ac" {panic("list indices")} }`)}); err != nil {
 		t.Fatal(err)
 	}
-	defer interp.UnsafeRelease()
-	got, err := interp.RunFunc("Run")
-	if err != nil || got != "ac" {
-		t.Fatalf("interpreted list operations = %v, %v", got, err)
-	}
-}
-
-func scratchAdapterOnStack(adapter string) bool {
-	var pcs [32]uintptr
-	frames := runtime.CallersFrames(pcs[:runtime.Callers(2, pcs[:])])
-	for {
-		frame, more := frames.Next()
-		if strings.HasSuffix(frame.Function, "/internal/core/scratch."+adapter) {
-			return true
-		}
-		if !more {
-			return false
-		}
+	if code, err := Run(); code != 0 || err != nil {
+		t.Fatalf("list indices: %d %v", code, err)
 	}
 }

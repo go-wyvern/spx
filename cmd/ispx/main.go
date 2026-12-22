@@ -18,15 +18,10 @@
 
 package main
 
-import (
-	"github.com/goplus/ixgo"
-	"github.com/goplus/spx/v4/pkg/ispx"
-)
+import "github.com/goplus/spx/v4/pkg/ispx"
 
 func main() {
-	ctx := ispx.NewContext(ixgo.SupportMultipleInterp | ixgo.EnableCachedReg)
-	if err := ispx.Init(ctx); err != nil {
+	if err := ispx.Init(nil); err != nil {
 		panic(err)
 	}
-	select {}
 }

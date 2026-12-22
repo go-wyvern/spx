@@ -18,7 +18,13 @@ class InterpreterBuildTest(unittest.TestCase):
         (self.module / "ai").mkdir(parents=True)
         self.script = self.module / "build.sh"
         self.script.write_text(Path(__file__).with_name("build.sh").read_text(encoding="utf-8"), encoding="utf-8")
-        self.output = self.module / "ispx.wasm"
+        (self.root / "pkg/ispx").mkdir(parents=True)
+        (self.root / "gid").mkdir()
+        for filename in ["go.mod", "gid.go", "gid_slow.go"]:
+            (self.root / "gid" / filename).touch()
+        for filename in ["go.mod", "go.sum", "ai/go.mod", "ai/go.sum"]:
+            (self.module / filename).touch()
+        self.output = self.root / "build output" / "ispx.wasm"
         self.log = self.root / "go-calls.jsonl"
         self.other_directory = self.root / "other working directory"
         self.other_directory.mkdir()
@@ -41,7 +47,11 @@ with Path(os.environ["MOCK_GO_LOG"]).open("a", encoding="utf-8") as log:
 code = int(os.environ["MOCK_GO_EXIT"])
 if code:
     sys.exit(code)
-Path(args[args.index("-o") + 1]).write_text(Path.cwd().name, encoding="utf-8")
+if args[0] == "list":
+    root = Path(os.environ["MOCK_GO_LOG"]).parent
+    print(root / {"github.com/visualfc/gid": "gid", "github.com/goplus/spx/v4/pkg/ispx": "pkg/ispx"}[args[-1]])
+if args[0] == "run":
+    Path(args[args.index("-o") + 1]).write_text(Path.cwd().name, encoding="utf-8")
 ''', encoding="utf-8")
         go.chmod(0o755)
 
@@ -51,7 +61,9 @@ Path(args[args.index("-o") + 1]).write_text(Path.cwd().name, encoding="utf-8")
         environment.pop("SPX_ISPX_PROFILE", None)
         environment.update({
             "PATH": f"{self.bin}{os.pathsep}{environment['PATH']}",
-            "MOCK_GO_LOG": str(self.log),
+            "MOCK_GO_LOG": str(self.log), "GO2WASM_COMPILER_DIR": str(self.module),
+            "SPX_ISPX_OUT": str(self.output.parent), "SPX_WEB_VERSION": "dev",
+            "SPX_ISPX_TAGS": "ispx_bench",
             "MOCK_GO_EXIT": str(go_exit),
             "GOOS": "linux", "GOARCH": "arm64",
             "GOWORK": "off", "GOTOOLCHAIN": "go1.26.2", "CGO_ENABLED": "0",
@@ -67,6 +79,7 @@ Path(args[args.index("-o") + 1]).write_text(Path.cwd().name, encoding="utf-8")
         for profile, arguments, module in (
             (None, (), "ai"), ("", (), "ai"),
             ("base", (), ""), ("ai", (), "ai"),
+            (None, ("--go2wasm",), ""),
             (None, ("--base",), ""), ("base", ("--ai",), "ai"),
             ("ai", ("--base",), ""), ("unknown", ("--base",), ""),
             ("unknown", ("--ai",), "ai"),
@@ -75,19 +88,29 @@ Path(args[args.index("-o") + 1]).write_text(Path.cwd().name, encoding="utf-8")
                 result = self.build(*arguments, profile=profile)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 calls = self.log.read_text(encoding="utf-8").splitlines()
-                self.assertEqual(len(calls), 1)
-                call = json.loads(calls[0])
+                call = json.loads(calls[-1])
                 self.assertEqual(call["directory"], str(self.module / module))
                 args = call["arguments"]
-                self.assertEqual(args[0], "build")
-                self.assertEqual(args[-1], ".")
+                self.assertEqual(args[0], "run")
+                self.assertEqual(args[args.index("build") - 1], "github.com/go-wyvern/go2wasm/cmd/go2wasm")
+                self.assertIn("-buildmode=host", args)
+                self.assertIn("-tags=go2wasm_wide", args)
+                self.assertIn("-tags=go2wasm_wide,ispx_bench", args)
+                self.assertIn("-intbits=64", args)
+                self.assertIn("-wallclock", args)
+                self.assertIn("-max-memory-pages=16384", args)
+                shared = ["github.com/goplus/spx/v4", "github.com/goplus/spx/v4/pkg/scratchcompat"]
+                if module == "ai":
+                    shared.append("github.com/goplus/builder/tools/ai")
+                self.assertEqual([args[i+1] for i, arg in enumerate(args) if arg == "-share"], shared)
                 self.assertEqual(args[args.index("-o") + 1], str(self.output))
                 self.assertEqual(call["environment"], {
-                    "GOOS": "js", "GOARCH": "wasm",
+                    "GOOS": None, "GOARCH": None,
                     "GOWORK": "off", "GOTOOLCHAIN": "go1.26.2", "CGO_ENABLED": "0",
                 })
                 self.assertEqual(self.output.read_text(encoding="utf-8"), module or "ispx")
                 self.assertEqual(list(self.root.rglob("*.wasm")), [self.output])
+                self.assertEqual(list(self.output.parent.iterdir()), [self.output])
 
     def test_invalid_profile_or_arguments_do_not_invoke_go(self):
         for profile, arguments in (
@@ -102,7 +125,7 @@ Path(args[args.index("-o") + 1]).write_text(Path.cwd().name, encoding="utf-8")
                 self.assertFalse(self.output.exists())
 
     def test_help_does_not_require_a_valid_profile_or_ai_module(self):
-        (self.module / "ai").rmdir()
+        (self.module / "ai").rename(self.root / "absent-ai")
         for argument in ("-h", "--help"):
             with self.subTest(argument=argument):
                 result = self.build(argument, profile="unknown")
@@ -111,7 +134,7 @@ Path(args[args.index("-o") + 1]).write_text(Path.cwd().name, encoding="utf-8")
                 self.assertFalse(self.log.exists())
 
     def test_base_build_does_not_require_ai_and_default_does_not_fall_back(self):
-        (self.module / "ai").rmdir()
+        (self.module / "ai").rename(self.root / "absent-ai")
         for arguments, profile in ((("--base",), None), ((), "base")):
             with self.subTest(arguments=arguments, profile=profile):
                 result = self.build(*arguments, profile=profile)
