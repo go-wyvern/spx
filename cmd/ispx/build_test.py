@@ -42,6 +42,9 @@ call = {
     "arguments": args,
     "environment": {key: os.environ.get(key) for key in ("GOOS", "GOARCH", "GOWORK", "GOTOOLCHAIN", "CGO_ENABLED")},
 }
+for arg in args:
+    if arg.startswith("-replace=github.com/visualfc/gid="):
+        call["gid"] = (Path(arg.split("=", 2)[2]) / "gid.go").read_text()
 with Path(os.environ["MOCK_GO_LOG"]).open("a", encoding="utf-8") as log:
     log.write(json.dumps(call) + "\n")
 code = int(os.environ["MOCK_GO_EXIT"])
@@ -111,6 +114,24 @@ if args[0] == "run":
                 self.assertEqual(self.output.read_text(encoding="utf-8"), module or "ispx")
                 self.assertEqual(list(self.root.rglob("*.wasm")), [self.output])
                 self.assertEqual(list(self.output.parent.iterdir()), [self.output])
+
+    def test_gid_uses_runtime_api_when_available(self):
+        api = self.module / "internal/runtime/api.go"
+        api.parent.mkdir(parents=True)
+        original = "//go:build portable\npackage gid\nfunc Get() uint64 { return GetSlow() }\n"
+        source = self.root / "gid/gid.go"
+        source.write_text(original)
+        for available in (False, True):
+            with self.subTest(available=available):
+                if available:
+                    api.write_text("package runtime\nfunc GoroutineID() uint64 { return 1 }\n")
+                result = self.build("--go2wasm")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                calls = [json.loads(line) for line in self.log.read_text().splitlines()]
+                [gid] = [c["gid"] for c in calls if "gid" in c]
+                self.assertIn("return runtime.GoroutineID()" if available else "return GetSlow()", gid)
+                self.assertNotIn("//go:build", gid)
+                self.assertEqual(source.read_text(), original)
 
     def test_invalid_profile_or_arguments_do_not_invoke_go(self):
         for profile, arguments in (
